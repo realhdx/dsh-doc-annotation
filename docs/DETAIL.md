@@ -85,7 +85,30 @@
 
 与时间线配合，可还原：某条批注何时创建、何时首次送出、送出的原文、之后每次回复与解决/归档时刻。唯一仍靠时间戳近似的，是"这条批注跟哪一条具体消息绑定"——除非另存消息 id。
 
+## 非文本格式（当前边界）
 
+- 现在只有 Markdown 与纯文本进入批注视图；PDF、Word 仍由内置预览打开，不能内联批注。
+- Antigravity 在 PDF/Word 上有两种批注形态：拖矩形（区域）与选文字（文本）。区域只需要页图 + 透明覆盖；文本选择需要页面上的 textLayer。业界通行锚点：区域 = `{page, rect}`（0..1），文本 = `{page, rects[], quote}`。
+- 因此 0.2 的锚点模型是双轨的：文本文件用字符区间与行号（现状），版式文件用 `{page, rect}`。
+- 区域批注不要求用户描述"这里是什么"：客户端保存时把该区域裁成小图存进批注，`annotations` 工具把裁图作为图片块返回，agent 自己看图并结合该页文本理解位置；上下文注入里只提示"某页有一处区域批注"。
 
+## 版式文件的路由（0.2 M1，已实现）
 
+Host 新增三条只读路由，供前端渲染 PDF 与 Office 文档：
 
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/doc-annotation/file?path=` | 原样返回文件字节；PDF 为 `application/pdf`，供浏览器端 pdf.js 拉取 |
+| GET | `/doc-annotation/pages?path=` | 返回 `{format, extension, renderer}`；`renderer` 为 `host`（Office 系）、`client`（PDF）、`text` |
+| GET | `/doc-annotation/page?path=&n=&dpi=` | 单页 PNG（仅 Office 系），响应头带 `x-page-count`、`x-missing-fonts` |
+
+实现要点：
+
+- 渲染走 profile 里已装的 `officeKit`：`renderImages({extension, source, pages:[n], dpi, maxImages:1, maxPixels:16000000, ...})`。`source` 只需 `{key, version, bytes, read()}`，用 `fs.resolve` + `fs.stat` + `fs.readBytes` 构造，**不需要 session scope**（已实测）。
+- 结果缓存在 `<profile>/storage/doc-annotation/pages/<sha1(path|size|mtime|page|dpi)>.{png,json}`；命中约 35 ms，未命中需数秒。
+- 缓存上限 240 页，超出按最久未写淘汰；`dpi` 限制 72–220，`maxPixels` 不得超过 16777216（kit 的硬限制）。
+- 文本文件走 `/read`，不产生页图。
+
+## 区域批注的投递原则（0.2）
+
+文本锚点与区域锚点**都要带上下文**，缺一不可：文本锚点带引文与行号，区域锚点带页码、矩形与该区域裁图。agent 依据位置自行取上下文，不要求用户在批注里描述"这里是什么"。
