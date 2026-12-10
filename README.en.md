@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-An agent can turn out ten drafts a night, so the drafting is settled; the fine pass is not. Which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent does the writing and the revising, while my day goes into translating the request: gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". The stronger the tool, the more visible this **cost of explaining**: pointing at one sentence takes a paragraph describing it.
+An agent can turn out ten drafts a night, so the drafting is settled; the fine pass is not. Which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent writes the draft and the agent revises it, and yet my day goes into translating the request: gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". The stronger the tool, the more visible this **cost of explaining**: pointing at one sentence takes a paragraph describing it.
 
 Oh no. A whole childhood of corrections never turned me into a linguist or a logician, and I barely learned to say things to people clearly; so why is it that the moment the other side becomes an agent, I am asked to take some course called "prompt engineering"?
 
@@ -83,6 +83,7 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
