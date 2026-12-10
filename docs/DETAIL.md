@@ -501,3 +501,8 @@ UI 侧另经截图确认：md 公式（行内/块级/跨公式选中出浮条）
 - 本插件注册的 `sidebar.right.pane.tab` body 收到的是标准 props（含 `useTabInfo`）与自定义回调，**不包含 `resourceAddress`**。
 - 文档地址取自 `useTabInfo().tab.contentId`：资源标签为 `dsh-resource://…/path`，入口页为 `sidebar://annotated`。只有前者当作文档地址，后者回退到模块级视图状态。
 - 实测两条：`TASK_OS.md` → `data-annotation-doc="yutogpt-bridge/TASK_OS.md"`；`WRITING.md` → `data-annotation-doc="yutogpt-bridge/WRITING.md"`。
+
+### 公式内批注（0.2.14）
+
+公式内的选区保存为「整条公式的 start/end + `prefix` 里记录选中的字形」：范围稳定可重锚，绘制时只包住 `prefix` 对应的字形。正文选区仍然保存精确字符范围，`prefix` 为空。
+

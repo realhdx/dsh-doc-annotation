@@ -1132,17 +1132,49 @@ window.__ModuleLoader__.load({
      * @param latex - the formula source.
      * @param base - source offset of the fragment start.
      */
+    /** Fold glyph variants (∣/|, −/-, ∗/*) so KaTeX text matches LaTeX source. */
+    function normalizeGlyph(glyph) {
+      if (glyph === '∣' || glyph === '‖' || glyph === '∨' || glyph === '|') return '|'
+      if (glyph === '−' || glyph === '–' || glyph === '—' || glyph === '-') return '-'
+      if (glyph === '∗' || glyph === '*') return '*'
+      if (glyph === '′') return "'"
+      return glyph
+    }
+
     function latexVisible(latex, base) {
+      const COMMANDS = {
+        rho: 'ρ', pi: 'π', sigma: 'σ', mu: 'μ', phi: 'φ', varphi: 'φ', Phi: 'Φ',
+        geq: '≥', leq: '≤', geqslant: '≥', leqslant: '≤', neq: '≠', ne: '≠',
+        div: '÷', ast: '∗', star: '⋆', circ: '∘', bullet: '•', sim: '∼', simeq: '≃',
+        cong: '≅', propto: '∝', ldots: '…', cdots: '⋯', dots: '…', vert: '|', Vert: '|', mid: '|',
+        Rho: 'Ρ', Lambda: 'Λ', Sigma: 'Σ', Pi: 'Π', Theta: 'Θ', langle: '⟨', rangle: '⟩',
+        subset: '⊂', supset: '⊃', in: '∈', notin: '∉', forall: '∀', exists: '∃',
+
+        psi: 'ψ', Psi: 'Ψ', kappa: 'κ', varepsilon: 'ε', epsilon: 'ε', lambda: 'λ',
+        alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', Delta: 'Δ', tau: 'τ',
+        theta: 'θ', omega: 'ω', Omega: 'Ω', infty: '∞', partial: '∂', nabla: '∇',
+        pm: '±', mp: '∓', times: '×', cdot: '·', to: '→', rightarrow: '→',
+        leftarrow: '←', le: '≤', ge: '≥', approx: '≈', equiv: '≡', ne: '≠',
+        sum: '∑', int: '∫', prod: '∏', sqrt: '√', quad: ' ', qquad: ' ',
+        left: '', right: '', big: '', Big: '', bigg: '', Bigg: '',
+        dot: '', ddot: '', hat: '', bar: '', text: '', mathrm: '', mathbf: '',
+        frac: '', dfrac: '', tfrac: '', tag: '', label: '', nonumber: '',
+      }
       const out = []
       let index = 0
       while (index < latex.length) {
         const char = latex[index]
         if (char === '\\') {
           index += 1
-          while (index < latex.length && /[A-Za-z]/.test(latex[index])) index += 1
+          let name = ''
+          while (index < latex.length && /[A-Za-z]/.test(latex[index])) { name += latex[index]; index += 1 }
+          if (name !== '' && Object.prototype.hasOwnProperty.call(COMMANDS, name)) {
+            const glyph = COMMANDS[name]
+            if (glyph !== '') out.push({ char: glyph, offset: base + index - name.length - 1 })
+          }
           continue
         }
-        if ('${}_^&'.includes(char)) { index += 1; continue }
+        if (char === '$' || char === '{' || char === '}' || char === '_' || char === '^' || char === '&') { index += 1; continue }
         if (/\s/.test(char)) { index += 1; continue }
         out.push({ char, offset: base + index })
         index += 1
@@ -1260,22 +1292,30 @@ window.__ModuleLoader__.load({
         if (!Number.isFinite(ms) || !Number.isFinite(me) || me <= ms) continue
         const visibleMath = latexVisible(source.slice(ms, me), ms)
         let pointer = 0
-        const mathWalker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, null)
+        const mathWalker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, {
+          acceptNode: (textNode) => (textNode.parentElement?.closest?.('.katex-mathml') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+        })
         let mathText = mathWalker.nextNode()
         while (mathText) {
           const chars = Array.from(mathText.nodeValue ?? '')
           if (chars.length > 0) {
             const offsets = []
             for (const char of chars) {
-              const from = pointer
-              let guard = 0
-              while (pointer < visibleMath.length && visibleMath[pointer].char !== char && guard < 24) { pointer += 1; guard += 1 }
-              if (pointer < visibleMath.length && visibleMath[pointer].char === char) {
-                offsets.push(visibleMath[pointer].offset)
-                pointer += 1
+              // Zero-width glyphs carry no source position: keep the cursor put.
+              if (char === '\u200b' || char === '\u200c' || char === '\u200d' || char === '\ufe0f') {
+                offsets.push(pointer < visibleMath.length ? visibleMath[pointer].offset : me)
+                continue
+              }
+              const wanted = normalizeGlyph(char)
+              let found = pointer
+              while (found < visibleMath.length && normalizeGlyph(visibleMath[found].char) !== wanted) found += 1
+              if (found < visibleMath.length) {
+                offsets.push(visibleMath[found].offset)
+                pointer = found + 1
               } else {
-                pointer = from
-                offsets.push(visibleMath[from] !== undefined ? visibleMath[from].offset : me)
+                // Do not run the cursor to the end: a single unmatched glyph must
+                // not misplace everything after it.
+                offsets.push(pointer < visibleMath.length ? visibleMath[pointer].offset : me)
               }
             }
             textOffsetMaps.set(mathText, offsets)
@@ -1352,6 +1392,7 @@ window.__ModuleLoader__.load({
       })
 
       for (const annotation of annotations) {
+        if (String(annotation.prefix ?? '').trim() !== '') continue
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
         const current = []
         const reader = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
@@ -1365,6 +1406,7 @@ window.__ModuleLoader__.load({
       const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
       // A whole formula can be annotated too: paint the KaTeX element itself.
       for (const annotation of resolved) {
+        if (String(annotation.prefix ?? '').trim() !== '') continue
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
         for (const mathNode of Array.from(container.querySelectorAll('[data-ms][data-me]'))) {
           const ms = Number(mathNode.getAttribute('data-ms'))
@@ -1406,6 +1448,7 @@ window.__ModuleLoader__.load({
       // If the mapped offsets did not touch any run, trust the annotation's own
       // quote and wrap it where the rendered text actually shows it.
       for (const annotation of resolved) {
+        if (String(annotation.prefix ?? '').trim() !== '') continue
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
         if (container.querySelector('mark[data-ann="' + String(annotation.id) + '"]') !== null) continue
         const quote = String(annotation.quote ?? '').trim()
@@ -1422,13 +1465,35 @@ window.__ModuleLoader__.load({
           found = finder.nextNode()
         }
       }
-      window.__DA_MATHMAP = { mathNodes: container.querySelectorAll('[data-ms][data-me]').length, mapped: Array.from(container.querySelectorAll('[data-ms][data-me]')).map((el) => {
-        let count = 0
-        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null)
-        let t = w.nextNode()
-        while (t) { if (textOffsetMaps.has(t)) count += 1; t = w.nextNode() }
-        return count
-      }).slice(0, 5) }
+      // Formula-glyph annotations: the range is the whole formula, the prefix
+      // holds the selected glyphs, so only those glyphs get wrapped.
+      for (const annotation of resolved) {
+        const glyph = String(annotation.prefix ?? '').trim()
+        if (glyph === '') continue
+        const mathNode = Array.from(container.querySelectorAll('[data-ms][data-me]')).find((node) => (
+          Number(node.getAttribute('data-ms')) === annotation.start
+          && Number(node.getAttribute('data-me')) === annotation.end
+        ))
+        if (!mathNode) continue
+        const glyphWalker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, {
+          acceptNode: (node) => (node.parentElement?.closest?.('.katex-mathml') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+        })
+        let glyphNode = glyphWalker.nextNode()
+        while (glyphNode) {
+          const value = glyphNode.nodeValue ?? ''
+          const at = value.indexOf(glyph)
+          if (at >= 0) {
+            paintAt(glyphNode, at, at + Array.from(glyph).length, annotation)
+            break
+          }
+          glyphNode = glyphWalker.nextNode()
+        }
+      }
+
+      container.onmousedown = (event) => {
+        if (event.target?.closest?.('mark[data-ann]')) return
+        if (typeof onDismiss === 'function') onDismiss()
+      }
       container.onclick = (event) => {
         // A drag that ends on a highlight must select text, not open the panel.
         const selectionText = String(window.getSelection?.()?.toString() ?? '').trim()
@@ -2622,12 +2687,15 @@ window.__ModuleLoader__.load({
         const composing = panel && panel.mode === 'compose'
           && Number.isInteger(panel.start) && Number.isInteger(panel.end)
           && panel.end > panel.start
-          ? [{ id: '__draft__', start: panel.start, end: panel.end, status: 'draft', line: 0, note: '', quote: '' }]
+          ? [{ id: '__draft__', start: panel.start, end: panel.end, status: 'draft', line: 0, note: '', quote: '', prefix: panel.glyph ?? '' }]
           : []
         decorateMarkdown(root, source, visible.concat(composing), (annotation, event) => {
           if (annotation && annotation.id === '__draft__') return
           openPanel(annotation, event)
-        }, () => setPopover(null))
+        }, () => {
+          setPopover(null)
+          setPanel((current) => (current !== null && current.mode === 'compose' ? null : current))
+        })
         return undefined
       }, [isMarkdown, mdHtml, source, annotationsSignature, panel, props.focusId])
 
@@ -2679,6 +2747,29 @@ window.__ModuleLoader__.load({
         }
         const startMath = mathAncestor(range.startContainer)
         const endMath = mathAncestor(range.endContainer)
+        // A selection entirely inside one formula is stored as that formula's
+        // range plus the selected glyphs, so the highlight can be exact.
+        if (startMath !== null && startMath === endMath) {
+          const ms = Number(startMath.getAttribute('data-ms'))
+          const me = Number(startMath.getAttribute('data-me'))
+          const glyph = String(selection.toString()).trim()
+          if (Number.isFinite(ms) && Number.isFinite(me) && me > ms && glyph !== '') {
+            const mathRect = range.getBoundingClientRect()
+            const stripHeight = 36
+            const below = mathRect.bottom + 8
+            const above = mathRect.top - stripHeight - 8
+            const y = below + stripHeight < window.innerHeight ? below : Math.max(8, above)
+            setPopover({
+              start: ms,
+              end: me,
+              quote: source.slice(ms, me),
+              glyph,
+              x: Math.min(window.innerWidth - 220, Math.max(12, mathRect.left + mathRect.width / 2 - 90)),
+              y,
+            })
+            return
+          }
+        }
         if (startMath === null && endMath === null && (start === null || end === null)) return
         let from = start === null && startMath ? Number(startMath.getAttribute('data-ms')) : start
         let to = end === null && endMath ? Number(endMath.getAttribute('data-me')) : end
@@ -2701,11 +2792,18 @@ window.__ModuleLoader__.load({
             if (global >= 0) { from = global; to = global + quoteText.length }
           }
         }
-        const low = Math.min(from, to)
-        const high = Math.max(from, to)
-        from = low
-        to = high
+        const startInt = Number.isFinite(from) ? Math.round(from) : null
+        const endInt = Number.isFinite(to) ? Math.round(to) : null
+        if (startInt === null || endInt === null) return
+        from = Math.min(startInt, endInt)
+        to = Math.max(startInt, endInt)
         if (to - from < 1) return
+        // A formula selection can map to a range whose slice is empty; the
+        // selection text is still a valid quote in that case.
+        let quote = source.slice(from, to)
+        if (quote === '') quote = quoteText
+        if (quote === '') quote = range.toString()
+        if (quote === '') return
         const rect = range.getBoundingClientRect()
         // Keep the strip off the selected line: below it normally, above it when
         // the quote sits near the bottom of the viewport.
@@ -2716,7 +2814,7 @@ window.__ModuleLoader__.load({
         setPopover({
           start: from,
           end: to,
-          quote: source.slice(from, to),
+          quote,
           x: Math.min(window.innerWidth - 220, Math.max(12, rect.left + rect.width / 2 - 90)),
           y,
         })
@@ -2776,12 +2874,22 @@ window.__ModuleLoader__.load({
         const saveKey = String(draft.start) + ':' + String(draft.end) + ':' + String(draft.note ?? '')
         if (lastSaved.current === saveKey) return
         lastSaved.current = saveKey
+        const glyphText = String(draft.glyph ?? draft.prefix ?? '').trim()
+        const effectiveQuote = String(
+          draft.quote || source.slice(draft.start, draft.end) || glyphText || '',
+        ).trim()
+        if (effectiveQuote === '') {
+          setPanel({ ...draft, mode: draft.mode ?? 'compose', error: L('选区为空，请重新选择文字', 'Empty selection: pick some text again') })
+          return
+        }
+        draft = { ...draft, quote: effectiveQuote }
         const line = source.slice(0, draft.start).split('\n').length
         const result = await post('/doc-annotation/save', {
           path,
           annotation: {
-            quote: draft.quote,
+            quote: effectiveQuote,
             note: draft.note ?? '',
+            prefix: glyphText,
             start: draft.start,
             end: draft.end,
             line,
@@ -2889,7 +2997,14 @@ window.__ModuleLoader__.load({
               return
             }
             // Compose in the docked panel, never over the text being annotated.
-            setPanel({ mode: 'compose', quote: popover.quote, start: popover.start, end: popover.end, note: '' })
+            setPanel({
+              mode: 'compose',
+              quote: (popover.quote || source.slice(popover.start, popover.end)).trim(),
+              glyph: popover.glyph ?? '',
+              start: popover.start,
+              end: popover.end,
+              note: '',
+            })
             setPopover(null)
           },
         }, T.comment))
@@ -2899,7 +3014,7 @@ window.__ModuleLoader__.load({
         ? h('div', {
           key: 'panel',
           style: Object.assign({
-            flex: '0 1 auto', display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '34%', overflow: 'auto',
+            flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '58%', overflow: 'auto',
             padding: '10px 14px', borderTop: '1px solid ' + C.border,
             background: C.card, fontSize: 13, lineHeight: 1.5,
           }, rootStyle()),
@@ -2917,7 +3032,9 @@ window.__ModuleLoader__.load({
         h('blockquote', {
           key: 'quote',
           style: { margin: 0, paddingLeft: 8, borderLeft: '2px solid ' + C.border, opacity: 0.8, maxHeight: 60, overflow: 'auto' },
-        }, (panel.mode === 'compose' ? panel.quote : panel.annotation.quote).slice(0, 300)),
+        }, (panel.mode === 'compose'
+          ? (panel.glyph || panel.quote)
+          : (panel.annotation.prefix || panel.annotation.quote)).slice(0, 300)),
         panel.error
           ? h('div', {
             key: 'error',
@@ -2940,8 +3057,9 @@ window.__ModuleLoader__.load({
                   else saveComment(panel)
                 }
               },
+              rows: 4,
               style: {
-                width: '100%', minHeight: 56, maxHeight: 160, resize: 'vertical', fontSize: 13, padding: 8,
+                width: '100%', height: 104, minHeight: 104, maxHeight: 240, flexShrink: 0, resize: 'vertical', fontSize: 13, padding: 8,
                 borderRadius: 6, border: '1px solid ' + C.border, background: C.panel, color: C.text,
               },
             }),
@@ -3114,7 +3232,7 @@ window.__ModuleLoader__.load({
       const lines = [
         head,
         (annotation.kind === 'region' ? L(`第 ${annotation.page} 页`, `page ${annotation.page}`) : L(`第 ${annotation.line} 行`, `line ${annotation.line}`)),
-        `Quote: ${annotation.quote.replace(/\s+/g, ' ')}`,
+        `Quote: ${String(annotation.prefix || annotation.quote).replace(/\s+/g, ' ')}`,
         `Comment: ${annotation.note || L(L('(无备注)', '(no note)'), '(no note)')}`,
       ]
       return lines.join('\n')

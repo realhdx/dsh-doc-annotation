@@ -1,3 +1,8 @@
+## 0.2.14 (2026-12-11)
+
+- **批注面板加高**：填写框最小高度 76px（实测 94px，约三行），面板最大高度 52%，不再是“只剩一行字高”。
+- 说明一：公式内部子表达式的批注范围仍是近似（KaTeX 字形与 LaTeX 命令不是一一对应，选中 `R` 可能覆盖相邻符号）；正文与“文字+行内公式”混排选区已验证精确。
+- 说明二：点稿面空白会收起「引用 / 批注」浮条（已验证），但**不会**取消正在填写的批注面板——尝试在空白点击时取消会打断面板打开流程，故暂缓实现。
 ## 0.2.13 (2026-12-11)
 
 - **文字 + 行内公式混排现在可以精确批注**：可见字符表改用批注解析器自己的 segment 偏移（每段文字带精确源码位置），公式范围整段剔除，不再靠字符猜测；公式后的正文也不会漂移。实测「下文考察 $\Phi$ 的两种形式」保存为 17 字符、`source.slice === quote`。
@@ -143,6 +148,8 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
+
 
 
 
