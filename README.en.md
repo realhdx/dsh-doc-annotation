@@ -2,9 +2,11 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-While reading a Markdown draft in the DSH right sidebar, select a passage and leave a comment — the way you would mark up a paper draft in the margin. Pending annotations travel with your next message as context for the turn; the agent reads, answers and archives them through a tool.
+The slow part of revising a draft is rarely the editing. It is telling the other side exactly what to change: pointing at the right sentence, keeping the request where it can be found again, and checking afterwards that it was addressed. Describe "that sentence in the third paragraph" a few times and the discussion starts to drift.
 
-> Version `0.1.0` — a DSH plugin bundle with a host module and a client module.
+dsh-doc-annotation puts the conversation back on the page: open the Markdown draft in the DSH right sidebar, select the sentence you mean, and comment on it. Annotations travel with your next message as context for the agent; once handled they are archived, and can be recalled when the topic comes back. **The note stays next to the text instead of dissolving into the chat log.**
+
+It is a DSH plugin bundle (a host module and a client module), version `0.1.0`.
 
 ## Overview
 
