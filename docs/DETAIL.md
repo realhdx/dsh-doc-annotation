@@ -318,3 +318,19 @@ rect {x:0.1472, y:0.1175, w:0.1381, h:0.0234}
 - 批注的 `page` 字段按页存储（实测第 2、3 页各存一条，读回 `page 2` / `page 3`）
 - 页面视图原只渲染已加载页（初始仅第 1 页），因此第 2/3 页的框不显示；现按“最远批注页”自动加载：
   `setPages(...Array.from({length: farthest}))`
+
+## 引用/批注浮动条（2026-12-10 收口）
+
+Word/PDF/图片与 Markdown 复用同一个浮层（`position: fixed`，由选区或框的矩形定位），三个动作：
+
+- **引用**：把块插入输入框。文字为原句，区域为 `> 区域引用：第 N 页 x …% y …% w …% h …%`
+- **批注**：收起浮条，改在面板底部展开输入框
+- **点空白**：清草稿（框线消失）、关面板、收浮条
+
+三个必须注意的时序/边界：
+
+1. 区域没有 DOM 选区，`selectionchange` 的清理会立刻收掉浮条 → 清理时对 `kind: 'page' | 'region'` 保持不动
+2. 父级的 `setPopover` 不能写在子组件 `setDraft` 的 updater 里（updater 必须纯），否则浮条不出现
+3. 框选后要**保留 draft**（画虚线框）但 `composing=false`，输入框条件为 `composing && draft && !draft.dragging`
+
+图片（`ImagePane`）同样支持：只能框选，浮条贴在框右下角（容器 rect + 框相对位置）。

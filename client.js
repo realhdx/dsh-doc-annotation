@@ -513,13 +513,13 @@ window.__ModuleLoader__.load({
         setPages((current) => (current[current.length - 1] >= farthest ? current : Array.from({ length: farthest }, (_, index) => index + 1)))
       }, [props.annotations.length])
       const [draft, setDraft] = useState(null)
+      const [composing, setComposing] = useState(false)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const viewer = useRef(null)
       const pdfjsModule = useRef(null)
       const boxes = props.annotations.filter(annotation => annotation.kind === 'region' && annotation.status !== 'archived')
       const dragRef = useRef(null)
-      const ignoreClick = useRef(false)
 
       useEffect(() => {
         let cancelled = false
@@ -625,6 +625,7 @@ window.__ModuleLoader__.load({
           const chosen = selection ?? pageSelection.current
           if (chosen === null) return
           setDraft({ ...chosen, dragging: false, note: '', quote: chosen.quote ?? '' })
+          setComposing(true)
         })
       }, [])
 
@@ -719,6 +720,23 @@ window.__ModuleLoader__.load({
           return
         }
         // The click that follows this pointerup must not wipe the new draft.
+        // A framed region gets the same 引用/批注 strip as a text pick:
+        // quoting an area without commenting is a valid use.
+        pageSelection.current = { page, ...geometry, quote: '' }
+        if (props.onSelectRegion) {
+          const bounds = host.getBoundingClientRect()
+          props.onSelectRegion({
+            x: Math.min(window.innerWidth - 220, Math.max(12, bounds.left + geometry.x * bounds.width)),
+            y: Math.min(window.innerHeight - 80, bounds.top + (geometry.y + geometry.h) * bounds.height + 8),
+            page,
+            rect: geometry,
+          })
+          // Keep the frame visible while the strip is open: the user must see
+          // which area they are about to quote or comment on.
+          setDraft({ page, ...geometry, dragging: false, note: '', quote: '' })
+          setComposing(false)
+          return
+        }
         ignoreClick.current = true
         setDraft({ page, ...geometry, dragging: false, note: '', quote: '' })
       }
@@ -879,6 +897,8 @@ window.__ModuleLoader__.load({
               && x >= annotation.rect.x && x <= annotation.rect.x + annotation.rect.w
               && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
             if (hit !== undefined) { props.onOpen?.(hit); return }
+            // A blank click also dismisses the 引用/批注 strip.
+            props.onDismissStrip?.()
             // Nothing hit: drop the draft and the open panel so the
             // next annotation starts from a clean slate.
             setDraft(null)
@@ -1149,7 +1169,7 @@ window.__ModuleLoader__.load({
             },
           })
           : null),
-        draft && draft.page === page && !draft.dragging
+        composing && draft && draft.page === page && !draft.dragging
           ? h('div', {
             'data-annotation-bubble': '1',
           },
@@ -1207,11 +1227,21 @@ window.__ModuleLoader__.load({
     function ImagePane(props) {
       const path = props.pathOverride || pathOf(props.resourceAddress)
       const [draft, setDraft] = useState(null)
+      const [composing, setComposing] = useState(false)
       const [note, setNote] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const origin = useRef(null)
+      const boxRef = useRef(null)
       const ignoreClick = useRef(false)
+
+      // The parent strip asks for the composer through this.
+      useEffect(() => {
+        props.registerCompose?.((selection) => {
+          if (selection) setDraft({ ...selection, dragging: false })
+          setComposing(true)
+        })
+      }, [])
 
       const boxes = props.annotations.filter(annotation => annotation.kind === 'region' && annotation.status !== 'archived')
 
@@ -1239,26 +1269,40 @@ window.__ModuleLoader__.load({
         if (origin.current === null) return
         const now = point(event)
         if (now === null) return
-        const start = origin.current
-        setDraft({
-          x: Math.min(start.x, now.x),
-          y: Math.min(start.y, now.y),
-          w: Math.abs(now.x - start.x),
-          h: Math.abs(now.y - start.y),
-          dragging: true,
-        })
-      }
+          const start = origin.current
+          const box = {
+            x: Math.min(start.x, now.x),
+            y: Math.min(start.y, now.y),
+            w: Math.abs(now.x - start.x),
+            h: Math.abs(now.y - start.y),
+          }
+          boxRef.current = box
+          setDraft({ ...box, dragging: true })
 
-      const onPointerUp = () => {
+      }
+      const onPointerUp = (event) => {
         if (origin.current === null) return
         origin.current = null
-        setDraft((current) => {
-          if (current === null) return null
-          if (current.w < 0.01 || current.h < 0.01) return null
-          return { ...current, dragging: false }
+        const box = boxRef.current
+        if (box === null || box.w < 0.01 || box.h < 0.01) {
+          setDraft(null)
+          return
+        }
+        // Keep the frame, then let the parent show the 引用/批注 strip next to
+        // the framed area (not in the middle of the window).
+        setDraft({ ...box, dragging: false })
+        setComposing(false)
+        const host = event.currentTarget
+        const bounds = host ? host.getBoundingClientRect() : null
+        const anchorX = bounds ? bounds.left + box.x * bounds.width : window.innerWidth / 2 - 110
+        const anchorY = bounds ? bounds.top + (box.y + box.h) * bounds.height + 8 : 140
+        props.onSelectRegion?.({
+          x: Math.min(window.innerWidth - 220, Math.max(12, anchorX)),
+          y: Math.min(window.innerHeight - 80, Math.max(12, anchorY)),
+          page: 1,
+          rect: { x: box.x, y: box.y, w: box.w, h: box.h },
         })
       }
-
       const save = async () => {
         if (draft === null || draft.dragging) return
         if (note.trim() === '') {
@@ -1293,7 +1337,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const dirty = draft !== null && !draft.dragging
+      const dirty = composing && draft !== null && !draft.dragging
 
       return h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 10 } },
         h('div', { style: { fontSize: 12, opacity: 0.7 } }, '图片没有可选文字：直接拖框标注区域'),
@@ -1313,6 +1357,8 @@ window.__ModuleLoader__.load({
               const hit = boxes.find(annotation => x >= annotation.rect.x && x <= annotation.rect.x + annotation.rect.w
                 && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
               if (hit !== undefined) { props.onOpen?.(hit); return }
+            // A blank click also dismisses the 引用/批注 strip.
+            props.onDismissStrip?.()
               setDraft(null)
               props.onClose?.()
             },
@@ -1367,7 +1413,30 @@ window.__ModuleLoader__.load({
           : null)
     }
 
+    /**
+     * Render the annotated body, but never let a throw blank the whole pane:
+     * report it and show the message in place.
+     * @param props - the view props.
+     */
     function AnnotatedView(props) {
+      try {
+        return AnnotatedViewInner(props)
+      } catch (error) {
+        const text = `${String(error?.name ?? 'Error')}: ${String(error?.message ?? error)}`
+        try {
+          void fetch(`${apiBase()}/doc-annotation/log`, {
+            method: 'POST',
+            credentials: 'omit',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: `annotated-view render ${text}\n${String(error?.stack ?? '').slice(0, 1500)}` }),
+          })
+        } catch { /* logging is best effort */ }
+        return h('div', { style: { padding: 16, fontSize: 12, color: '#c0392b', wordBreak: 'break-all' } },
+          `批注视图渲染失败：${text}`)
+      }
+    }
+
+    function AnnotatedViewInner(props) {
       const [loaded, setLoaded] = useState({ status: 'idle', text: '', error: '' })
       const content = props.content
       const address = props.resourceAddress
@@ -1412,6 +1481,7 @@ window.__ModuleLoader__.load({
       const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
       const isImage = IMAGE_EXTENSIONS.includes(extension)
       const isOffice = OFFICE_EXTENSIONS.includes(extension)
+      const isPdf = extension === 'pdf'
 
       // In office text mode the visible text is the extracted one, so the
       // selection offsets must come from it rather than the raw bytes.
@@ -1476,13 +1546,16 @@ window.__ModuleLoader__.load({
 
       const onSelect = useCallback(() => {
         const selection = window.getSelection()
+        // A page/image region has no DOM selection, so its strip must survive
+        // the selectionchange that follows the drag.
+        const keepStrip = (current) => (current && (current.kind === 'page' || current.kind === 'region') ? current : null)
         if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-          setPopover(null)
+          setPopover(keepStrip)
           return
         }
         const range = selection.getRangeAt(0)
         if (!rootRef.current?.contains(range.commonAncestorContainer)) {
-          setPopover(null)
+          setPopover(keepStrip)
           return
         }
         const start = offsetAt(range.startContainer, range.startOffset)
@@ -1522,9 +1595,19 @@ window.__ModuleLoader__.load({
       // Read lazily: the dock may mount after this body and register the
       // composer actions later.
       const actions = () => inputActionsFor(sessionId)
-
       const quoteSelection = useCallback(() => {
         if (!popover) return
+        if (popover.kind === 'region') {
+          // Quoting an area without commenting: the block carries the page and
+          const region = popover.region
+          const pageNumber = popover.page ?? 1
+          if (region && actions()) {
+            const percent = (value) => `${Math.round(value * 100)}%`
+            actions().insertQuote(`> 区域引用：第 ${pageNumber} 页 x ${percent(region.x)} y ${percent(region.y)} w ${percent(region.w)} h ${percent(region.h)}`)
+          }
+          setPopover(null)
+          return
+        }
         const text = popover.quote
         if (actions()) actions().insertQuote(text)
         else void navigator.clipboard?.writeText(text)
@@ -1811,9 +1894,9 @@ window.__ModuleLoader__.load({
       const officePdfUrl = isOffice ? `${apiBase()}/doc-annotation/pdf?path=${encodeURIComponent(path)}` : undefined
 
       const body = isImage
-        ? h(ImagePane, { path, resourceAddress: props.resourceAddress, annotations, onOpen: openPanel, onClose: () => setPanel(null), onComment: (block) => { if (actions()) actions().insertQuote(block) } })
+        ? h(ImagePane, { path, resourceAddress: props.resourceAddress, annotations, onOpen: openPanel, onClose: () => setPanel(null), onComment: (block) => { if (actions()) actions().insertQuote(block) }, registerCompose: (fn) => { pageCompose.current = fn }, onSelectRegion: (point) => setPopover({ kind: 'region', quote: '', x: point.x, y: point.y, region: point.rect, page: point.page }), onDismissStrip: () => setPopover(null) })
         : (isOffice || isPdf)
-        ? h(PdfPane, { path, pdfUrl: officePdfUrl, annotations, onOpen: openPanel, onClose: () => setPanel(null), onComment: (block) => { if (actions()) actions().insertQuote(block) }, registerCompose: (fn) => { pageCompose.current = fn }, onSelectQuote: (selection) => setPopover({ kind: 'page', quote: selection.quote, x: selection.x, y: selection.y }) })
+        ? h(PdfPane, { path, pdfUrl: officePdfUrl, annotations, onOpen: openPanel, onClose: () => setPanel(null), onComment: (block) => { if (actions()) actions().insertQuote(block) }, registerCompose: (fn) => { pageCompose.current = fn }, onSelectQuote: (selection) => setPopover({ kind: 'page', quote: selection.quote, x: selection.x, y: selection.y }), onSelectRegion: (point) => setPopover({ kind: 'region', quote: '', x: point.x, y: point.y, region: point.rect, page: point.page }), onDismissStrip: () => setPopover(null) })
         : textBody
       return h('div', {
         style: Object.assign({ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }, rootStyle()),
@@ -2418,6 +2501,9 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
+
+
 
 
 
