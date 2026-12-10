@@ -1,3 +1,7 @@
+## 0.2.4 (2026-12-11)
+
+- 修复：资源标签仍显示其它文档。`sidebar.right.pane.tab` 的 slot props **没有** `resourceAddress`，地址在 `useTabInfo().tab.contentId` 里；现在从这里取（`dsh-resource://…` 才当作文档地址，入口页 `sidebar://annotated` 仍回退到全局视图状态）。
+- 实测（CDP）：`TASK_OS.md` 标签 → `data-annotation-doc="yutogpt-bridge/TASK_OS.md"`；`WRITING.md` 标签 → `data-annotation-doc="yutogpt-bridge/WRITING.md"`，两者各自独立。
 ## 0.2.3 (2026-12-11)
 
 - 修复：同时打开多个文件时，所有标签显示同一份文档。`DocPane` 之前读全局地址 `view.address`，现在每个标签用自己的 `resourceAddress`；入口页（无地址）才回退到全局视图状态。
@@ -86,6 +90,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

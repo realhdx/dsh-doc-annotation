@@ -495,3 +495,9 @@ UI 侧另经截图确认：md 公式（行内/块级/跨公式选中出浮条）
 - 每个标签用**自己的** `resourceAddress` 加载文档（此前 `DocPane` 读全局 `view.address`，多个标签会显示同一份文件）。
 - 只有入口页（无 `resourceAddress`）才回退到全局视图状态；切换会话时清空该全局地址，避免上一个会话的文档残留在新会话。
 - 批注视图根节点带 `data-annotation-doc="<路径>"`，可直接核对「标签 ↔ 文件」对应关系。
+
+### 0.2.4：资源地址的真实来源
+
+- 本插件注册的 `sidebar.right.pane.tab` body 收到的是标准 props（含 `useTabInfo`）与自定义回调，**不包含 `resourceAddress`**。
+- 文档地址取自 `useTabInfo().tab.contentId`：资源标签为 `dsh-resource://…/path`，入口页为 `sidebar://annotated`。只有前者当作文档地址，后者回退到模块级视图状态。
+- 实测两条：`TASK_OS.md` → `data-annotation-doc="yutogpt-bridge/TASK_OS.md"`；`WRITING.md` → `data-annotation-doc="yutogpt-bridge/WRITING.md"`。

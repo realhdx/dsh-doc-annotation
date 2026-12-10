@@ -2969,15 +2969,25 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab',
           key: ANNOTATED_ID,
-        }, (props) => h(DocPane, Object.assign({}, props, {
-          readBytes: (sessionId, path, signal) => ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, signal),
-          onOpenPath: (typed) => {
-            const relative = String(typed ?? '').trim()
-            if (!relative || !lastSessionId) return
-            showDocument(`dsh-resource://file/session/${lastSessionId}/${encodeURI(relative)}`)
-          },
-          onOpenAnnotations: () => { try { ctx.sidebarRight.openTab('annotations') } catch { /* no sidebar yet */ } },
-        })))), 'doc-annotation: annotated tab body')
+        }, (props) => {
+          // The tab record is the address source: a resource tab carries the
+          // dsh-resource address in contentId, while our own entry tab carries
+          // sidebar://annotated and falls back to the module-level view state.
+          const info = typeof props.useTabInfo === 'function' ? props.useTabInfo() : null
+          const contentId = info?.tab?.contentId
+          const resourceAddress = typeof contentId === 'string' && contentId.startsWith('dsh-resource://')
+            ? contentId
+            : undefined
+          return h(DocPane, Object.assign({}, props, {
+            resourceAddress,
+            readBytes: (sessionId, path, signal) => ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, signal),
+            onOpenPath: (typed) => {
+              const relative = String(typed ?? '').trim()
+              if (!relative || !lastSessionId) return
+              showDocument(`dsh-resource://file/session/${lastSessionId}/${encodeURI(relative)}`)
+            },
+            onOpenAnnotations: () => { try { ctx.sidebarRight.openTab('annotations') } catch { /* no sidebar yet */ } },
+          }))})), 'doc-annotation: annotated tab body')
 
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: TAB_ID,
