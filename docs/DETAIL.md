@@ -258,3 +258,25 @@ count 7 → 8
 ```
 
 清理全部临时诊断日志后复测仍成立（count 8 → 9）。
+
+## 文本层坐标（2026-12-10 实测定案）
+
+三个真实缺陷，逐个被日志/红色对齐层证实：
+
+1. **二次翻转**：`viewport.transform` 已把 PDF 坐标映射成自上而下，代码又做 `viewport.height - y`，把每个 span 推到页面 80% 处（实测 `y=0.80`，文字实际在 11%）。正解：`top = y - fontSize`。
+2. **宽度二次缩放**：`item.width` 已含字号缩放，再乘 `transform.scale` 得到 3 倍宽（实测 `w=2.99`）。正解：`width = item.width × viewport.scale`。
+3. **指针捕获吞掉文字选择**：`pointerdown` 里无条件 `setPointerCapture` 会抑制浏览器原生拖选，无论坐标多正确都选不中。正解：只在空白处起手（框选）时捕获。
+
+另有两处环境事实：
+
+- 本仓库 vendored 的 `pdf.min.mjs` **不导出 `TextLayer`**，只能自建文本层
+- 文本层与 span 需显式 `pointer-events: auto` / `user-select: text`，否则宿主样式下不可命中
+
+实测证据（`probe.docx` 第一行）：
+
+```
+sel box {"x":0.1472,"y":0.1175,"w":0.3043,"h":0.0829}
+落库 rect {"x":0.1472,"y":0.1175,"w":0.3043,"h":0.0829}
+```
+
+坐标与文字位置一致（首行在页高 11.7% 处）。

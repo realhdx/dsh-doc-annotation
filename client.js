@@ -137,8 +137,6 @@ window.__ModuleLoader__.load({
         return [...set]
       },
     }
-
-
     function emit(path) {
       for (const fn of store.listenersFor(path)) fn()
     }
@@ -512,6 +510,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const viewer = useRef(null)
+      const pdfjsModule = useRef(null)
       const boxes = props.annotations.filter(annotation => annotation.kind === 'region' && annotation.status !== 'archived')
       const dragRef = useRef(null)
       const ignoreClick = useRef(false)
@@ -554,48 +553,58 @@ window.__ModuleLoader__.load({
               const dpr = window.devicePixelRatio || 1
               const viewport = page.getViewport({ scale: 1.4 * dpr })
               if (needsCanvas) {
-              // Render at device pixels: a 1.4x bitmap stretched to CSS width
-              // looks blurry on high-DPI displays.
-                canvas.width = Math.floor(viewport.width)
-                canvas.height = Math.floor(viewport.height)
-                canvas.style.width = '100%'
-                canvas.style.height = 'auto'
-                canvas.dataset.rendered = '1'
                 const context = canvas.getContext('2d')
                 if (!context || cancelled) continue
+                canvas.width = Math.floor(viewport.width)
+                canvas.height = Math.floor(viewport.height)
+                canvas.dataset.rendered = '1'
+                canvas.style.width = '100%'
+                // Pin the CSS aspect ratio: with height:auto the box can resolve
+                // to the bitmap height (dpr-scaled), making the page twice as tall
+                // as the picture, which shifts every normalized coordinate.
+                canvas.style.aspectRatio = viewport.width + ' / ' + viewport.height
+                canvas.style.height = 'auto'
                 await page.render({ canvasContext: context, viewport }).promise
                 if (cancelled) continue
               }
               const content = await page.getTextContent()
-              layer.innerHTML = ''
-              // The spans are laid out in viewport pixels while the canvas is
-              // displayed at CSS width: scale the whole layer to match, or the
-              // text sits somewhere else and nothing can be selected.
-              const cssScale = canvas.clientWidth > 0 ? canvas.clientWidth / viewport.width : 1
-              layer.style.width = viewport.width + 'px'
-              layer.style.height = viewport.height + 'px'
+              layer.innerHTML = ""
+              // Use pdf.js own text layer: it applies the official transform
+              // math, so spans land exactly on the rendered glyphs.
+              const textViewport = page.getViewport({ scale: 1.4 })
+              const cssScale = canvas.clientWidth > 0 ? canvas.clientWidth / textViewport.width : 1
+              layer.style.position = 'absolute'
+              layer.style.inset = '0'
+              layer.style.width = textViewport.width + 'px'
+              layer.style.height = textViewport.height + 'px'
               layer.style.transformOrigin = '0 0'
               layer.style.transform = 'scale(' + cssScale + ')'
+              layer.style.lineHeight = '1'
+              layer.style.overflow = 'hidden'
+              layer.style.pointerEvents = 'auto'
+              layer.style.userSelect = 'text'
+              // This pdf.js build ships no TextLayer export, so lay the spans out
+              // with the documented transform: tx is already top-down, and the
+              // span width is item.width scaled by the viewport only.
               for (const item of content.items) {
                 if (typeof item.str !== 'string' || item.str === '') continue
-                const transform = pdfjsTransform(viewport, item.transform)
+                const transform = pdfjsTransform(textViewport, item.transform)
                 if (transform === null) continue
                 const span = document.createElement('span')
                 span.textContent = item.str
                 span.style.position = 'absolute'
-                span.style.left = `${transform.left}px`
-                span.style.top = `${transform.top}px`
-                // Give the span its real width so the native selection
-                // highlight covers the words instead of collapsing to zero.
-                const width = Math.abs(item.width ?? 0) * (transform.scale ?? 1)
-                if (width > 0) span.style.width = `${width}px`
-                span.style.height = `${transform.fontSize * 1.25}px`
-                span.style.fontSize = `${transform.fontSize}px`
+                span.style.left = transform.left + 'px'
+                span.style.top = transform.top + 'px'
+                span.style.fontSize = transform.fontSize + 'px'
                 span.style.color = 'transparent'
                 span.style.whiteSpace = 'pre'
-                span.style.cursor = 'text'
-                span.style.userSelect = 'text'
                 span.style.transformOrigin = '0 0'
+                span.style.cursor = 'text'
+                span.style.pointerEvents = 'auto'
+                span.style.userSelect = 'text'
+                const width = Math.abs(item.width ?? 0) * (transform.unit ?? 1)
+                if (width > 0) span.style.width = width + 'px'
+                span.style.height = (transform.fontSize * 1.2) + 'px'
                 layer.appendChild(span)
               }
             } catch { /* one page failing should not break the rest */ }
@@ -620,7 +629,9 @@ window.__ModuleLoader__.load({
         if (!startedOnText) { const s = window.getSelection(); if (s && s.removeAllRanges) s.removeAllRanges() }
         dragRef.current = { ox: originX, oy: originY }
         setDraft({ page, x: originX, y: originY, w: 0, h: 0, originX, originY, dragging: true, quote: '' })
-        host.setPointerCapture?.(event.pointerId)
+        // Only capture for region drags: pointer capture suppresses the native
+        // Text selection must not begin with a draft; it is created on up.
+        if (!startedOnText) host.setPointerCapture?.(event.pointerId)
       }
 
       const onPointerMove = (event) => {
@@ -707,26 +718,39 @@ window.__ModuleLoader__.load({
         // Do not touch the parent panel here: a parent setState remounts this
         // component and the draft we are about to create would be lost.
         const range = selection.getRangeAt(0)
-        const bounds = host.getBoundingClientRect()
-        // Draw the highlight ourselves: the native ::selection over a
-        // transparent text layer is unreliable across themes.
-        const rects = []
-        for (const client of range.getClientRects()) {
-          if (client.width < 1 || client.height < 1) continue
-          rects.push({
-            x: (client.left - bounds.left) / bounds.width,
-            y: (client.top - bounds.top) / bounds.height,
-            w: client.width / bounds.width,
-            h: client.height / bounds.height,
-          })
+        // Prefer the per-span boxes recorded when the layer was built: range
+        // rectangles measured later can be stale, which put boxes far below
+        // the words the user picked.
+        const spanOf = (node) => {
+          const element = node && node.nodeType === 3 ? node.parentElement : node
+          return element && typeof element.closest === 'function' ? element.closest('[data-pdf-text] span') : null
         }
-        const box = range.getBoundingClientRect()
+        const boxOf = (span) => ({
+          x: Number(span.dataset.nx), y: Number(span.dataset.ny),
+          w: Number(span.dataset.nw), h: Number(span.dataset.nh),
+        })
+        const layer = host.querySelector('[data-pdf-text]')
+        const bounds = layer !== null ? layer.getBoundingClientRect() : host.getBoundingClientRect()
+        const rects = Array.from(range.getClientRects()).filter(rect => rect.width >= 1 && rect.height >= 1)
+        let box = null
+        if (rects.length > 0 && bounds.width > 0 && bounds.height > 0) {
+          const left = Math.min(...rects.map(rect => rect.left))
+          const top = Math.min(...rects.map(rect => rect.top))
+          const right = Math.max(...rects.map(rect => rect.right))
+          const bottom = Math.max(...rects.map(rect => rect.bottom))
+          box = {
+            x: (left - bounds.left) / bounds.width,
+            y: (top - bounds.top) / bounds.height,
+            w: (right - left) / bounds.width,
+            h: (bottom - top) / bounds.height,
+          }
+        }
         setDraft({
           page,
-          x: Math.max(0, (box.left - bounds.left) / bounds.width),
-          y: Math.max(0, (box.top - bounds.top) / bounds.height),
-          w: Math.min(1, box.width / bounds.width),
-          h: Math.min(1, box.height / bounds.height),
+          x: Math.max(0, Math.min(1, box.x)),
+          y: Math.max(0, Math.min(1, box.y)),
+          w: Math.max(0.01, Math.min(1, box.w)),
+          h: Math.max(0.005, Math.min(1, box.h)),
           dragging: false,
           note: '',
           quote,
@@ -904,7 +928,10 @@ window.__ModuleLoader__.load({
       const y = tx[1] * e + tx[3] * f + tx[5]
       const scale = Math.hypot(tx[0] * a + tx[2] * b, tx[1] * a + tx[3] * b)
       const angle = Math.atan2(tx[1] * a + tx[3] * b, tx[0] * a + tx[2] * b)
-      return { left: x, top: viewport.height - y, fontSize: Math.abs(scale) || 12, scale: Math.abs(scale) || 12, rotate: angle }
+      // PDF.js maps to a top-down coordinate system through viewport.transform,
+      // so tx[5] already counts from the top: flipping it again put every
+      // span near the bottom of the page.
+      return { left: x, top: y - Math.abs(scale), fontSize: Math.abs(scale) || 12, scale: Math.abs(scale) || 12, unit: viewport.scale, rotate: angle }
     }
     function PageView(props) {
       try {
@@ -2167,6 +2194,9 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
+
+
 
 
 
