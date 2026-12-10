@@ -1,3 +1,8 @@
+## 0.2.5 (2026-12-11)
+
+- 修复窄面板下文档不换行、内容被右侧裁掉：文档区 `width:100% / minWidth:0 / boxSizing:border-box`，段落 `overflowWrap:anywhere`。
+- 修复公式渲染吞掉整段正文：含中文或超过长度上限（行内 240 / 块级 2000）的 `$…$` 不再当公式；块级公式限宽并可横向滚动。
+- 实测（CDP）：此前出问题的 `01_正文与EndMatter_中文通读稿_v23候选.md`，最宽元素从 1840px 降到 <700px，`scrollWidth ≈ clientWidth`，正文正常换行。
 ## 0.2.4 (2026-12-11)
 
 - 修复：资源标签仍显示其它文档。`sidebar.right.pane.tab` 的 slot props **没有** `resourceAddress`，地址在 `useTabInfo().tab.contentId` 里；现在从这里取（`dsh-resource://…` 才当作文档地址，入口页 `sidebar://annotated` 仍回退到全局视图状态）。
@@ -90,6 +95,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

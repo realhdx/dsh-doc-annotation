@@ -759,13 +759,22 @@ window.__ModuleLoader__.load({
         if (close === -1) { cursor = bodyStart; continue }
         const body = text.slice(bodyStart, close)
         if (body.trim() === '') { cursor = close + fence.close.length; continue }
+        // Prose is not LaTeX: an unmatched delimiter in a draft must not swallow
+        // whole paragraphs into one formula (that rendered a 1800px-wide row).
+        const limit = fence.display ? 2000 : 240
+        if (body.length > limit || /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(body)) {
+          cursor = bodyStart
+          continue
+        }
         pushPlain(plain, index)
         nodes.push(h('span', {
           key: `${keyBase}m${counter++}`,
           'data-math': '1',
           'data-s': base + index,
           'data-e': base + close + fence.close.length,
-          style: { display: fence.display ? 'block' : 'inline-block', padding: '0 1px' },
+          style: fence.display
+            ? { display: 'block', maxWidth: '100%', overflowX: 'auto', padding: '0 1px' }
+            : { display: 'inline-block', maxWidth: '100%', padding: '0 1px' },
         }, mathNode(body, fence.display)))
         cursor = close + fence.close.length
         plain = cursor
@@ -808,7 +817,7 @@ window.__ModuleLoader__.load({
         }
         return h('p', {
           key,
-          style: { margin: '10px 0', whiteSpace: 'pre-wrap' },
+          style: { margin: '10px 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word' },
         }, renderSegments(segments(block.text, block.start), annotations, onOpen, key))
       })
     }
@@ -2319,7 +2328,7 @@ window.__ModuleLoader__.load({
       h('div', {
         key: 'doc',
         'data-annotation-doc': props.pathOverride || pathOf(address),
-        style: { maxWidth: 900, margin: '0 auto', height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' },
+        style: { width: '100%', maxWidth: 900, minWidth: 0, margin: '0 auto', height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflowX: 'hidden', boxSizing: 'border-box' },
       }, body)),
       panelNode,
       popoverNode)
