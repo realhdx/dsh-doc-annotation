@@ -365,3 +365,11 @@ Word/PDF/图片与 Markdown 复用同一个浮层（`position: fixed`，由选�
 1. 在图片上拖框 → 出现虚线框 + 「引用 / 批注」
 2. 点图片内部空白 → 框与浮条一起消失
 3. 再拖一次 → 正常出条，再点 → 再次消失
+
+## 表格与公式（2026-12-10）
+
+- **csv / tsv**：不再按纯文本显示。`parseDelimited` 按分隔符切分并尊重引号，`renderDelimited` 输出 `<table>`（首行作表头）。每个单元格包一层带 `data-s`/`data-e` 的 span，指向原始文件偏移，因此选中单元格仍能出「引用 / 批注」并正确落库。
+- **Markdown 公式**：`inlineWithMath` 扫描 `$…$` 与 `$$…$$`，`mathMl` 把 LaTeX 子集转成 MathML（`mfrac`/`msqrt`/`msup`/`msub`/希腊字母/`\sum`/`\int`/`\mathbf` 等）。公式外层同样带 `data-s`/`data-e`，所以跨公式选中不会断。
+- **Word / PDF**：公式本来就在页面上，由 pdf.js 渲染成图形，天然“渲染正确”；文字层里的公式字符仍可选中，只是引文是字符而非排版。
+
+验证（自测，含截图）：pptx 两页（第 2 页框选 → 引用为“第 2 页”）、xlsx 表格、csv 表格选中、md 公式行内/块级 + 跨公式选中出浮条。

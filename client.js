@@ -266,10 +266,10 @@ window.__ModuleLoader__.load({
         const from = Math.max(annotation.start, start) - start
         const to = Math.min(annotation.end, end) - start
         if (to <= cursor) continue
-        if (from > cursor) {
-          pieces.push(h('span', { key: `t${index++}`, 'data-s': start + cursor, 'data-e': start + from }, run.text.slice(cursor, from)))
-        }
         const markStart = start + Math.max(from, cursor)
+        if (from > cursor) {
+          for (const node of inlineWithMath(run.text.slice(cursor, from), start + cursor, `${keyPrefix}-${index++}`)) pieces.push(node)
+        }
         pieces.push(h('mark', {
           key: `m${index++}`,
           'data-s': markStart,
@@ -286,7 +286,7 @@ window.__ModuleLoader__.load({
         cursor = Math.max(cursor, to)
       }
       if (cursor < run.text.length) {
-        pieces.push(h('span', { key: `t${index++}`, 'data-s': start + cursor, 'data-e': end }, run.text.slice(cursor)))
+        for (const node of inlineWithMath(run.text.slice(cursor), start + cursor, `${keyPrefix}-${index++}`)) pieces.push(node)
       }
       return pieces.map((piece, i) => React.cloneElement(piece, { key: `${keyPrefix}-${i}` }))
     }
@@ -423,6 +423,251 @@ window.__ModuleLoader__.load({
     }
 
     /** Render the document; every text-bearing element carries its source offset. */
+    /**
+     * Split delimited text into rows of cells that remember their source
+     * offsets, so selections inside the rendered table can still be annotated.
+     * @param text - raw file text.
+     * @param delimiter - field separator.
+     */
+    function parseDelimited(text, delimiter) {
+      const rows = []
+      let row = []
+      let field = ''
+      let fieldStart = 0
+      let quoted = false
+      const flush = (end) => {
+        row.push({ text: field, start: fieldStart, end })
+        field = ''
+      }
+      for (let index = 0; index < text.length; index += 1) {
+        const char = text[index]
+        if (quoted) {
+          if (char === '"') {
+            if (text[index + 1] === '"') { field += '"'; index += 1 } else { quoted = false }
+          } else {
+            field += char
+          }
+          continue
+        }
+        if (char === '"') { quoted = true; continue }
+        if (char === delimiter) { flush(index); fieldStart = index + 1; continue }
+        if (char === '\n') { flush(index); rows.push(row); row = []; fieldStart = index + 1; continue }
+        if (char === '\r') continue
+        field += char
+      }
+      if (field !== '' || row.length > 0) { flush(text.length); rows.push(row) }
+      return rows
+    }
+
+    /** Render delimited text as a table whose cells keep their source offsets. */
+    function renderDelimited(text, delimiter) {
+      const rows = parseDelimited(text, delimiter)
+      if (rows.length === 0) return h('div', { style: { opacity: 0.7 } }, '（空文件）')
+      const cell = { padding: '4px 10px', borderBottom: '1px solid ' + C.border, whiteSpace: 'pre-wrap', verticalAlign: 'top' }
+      const headStyle = Object.assign({}, cell, { textAlign: 'left', borderBottom: '2px solid ' + C.border, background: C.panel })
+      const spanFor = (item, key) => h('span', { key, 'data-s': item.start, 'data-e': item.end }, item.text)
+      const headRow = h('tr', null, rows[0].map((item, index) => h('th', { key: 'h' + index, style: headStyle },
+        spanFor(item, 'hs' + index))))
+      const bodyRows = rows.slice(1).map((line, rowIndex) => h('tr', { key: 'r' + rowIndex },
+        line.map((item, columnIndex) => h('td', { key: 'c' + columnIndex, style: cell },
+          spanFor(item, 'cs' + rowIndex + '_' + columnIndex)))))
+      return h('div', { style: { overflow: 'auto' } },
+        h('table', { style: { borderCollapse: 'collapse', fontSize: 13, minWidth: '60%' } },
+          h('thead', null, headRow),
+          h('tbody', null, bodyRows)))
+    }
+
+    /** Greek letters and common symbols used by inline formulas. */
+    const MATH_SYMBOLS = {
+      alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ',
+      eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν',
+      xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', upsilon: 'υ', phi: 'φ', varphi: 'φ',
+      chi: 'χ', psi: 'ψ', omega: 'ω',
+      Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ',
+      Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+      times: '×', cdot: '·', pm: '±', mp: '∓', div: '÷', ast: '∗', star: '⋆',
+      le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', equiv: '≡',
+      sim: '∼', propto: '∝', infty: '∞', partial: '∂', nabla: '∇', to: '→', rightarrow: '→',
+      leftarrow: '←', Rightarrow: '⇒', Leftrightarrow: '⇔', in: '∈', notin: '∉',
+      subset: '⊂', subseteq: '⊆', cup: '∪', cap: '∩', emptyset: '∅', forall: '∀', exists: '∃',
+      sum: '∑', prod: '∏', int: '∫', oint: '∮',
+    }
+
+    /** Advance past whitespace. @param state - parser cursor. */
+    function mathSkip(state) {
+      while (state.i < state.s.length && /\s/.test(state.s[state.i])) state.i += 1
+    }
+
+    /**
+     * Parse a brace group (or a single atom) into one node.
+     * @param state - parser cursor.
+     */
+    function mathGroup(state) {
+      mathSkip(state)
+      if (state.s[state.i] === '{') {
+        state.i += 1
+        return h('mrow', null, mathSeq(state, true))
+      }
+      const atom = mathAtom(state)
+      return atom === null ? h('mrow', null) : atom
+    }
+
+    /**
+     * Parse a command starting at the backslash.
+     * @param state - parser cursor.
+     */
+    function mathCommand(state) {
+      state.i += 1
+      const from = state.i
+      while (state.i < state.s.length && /[a-zA-Z]/.test(state.s[state.i])) state.i += 1
+      const name = state.s.slice(from, state.i)
+      if (name === 'frac' || name === 'dfrac' || name === 'tfrac') {
+        const numerator = mathGroup(state)
+        const denominator = mathGroup(state)
+        return h('mfrac', null, numerator, denominator)
+      }
+      if (name === 'sqrt') return h('msqrt', null, mathGroup(state))
+      if (name === 'mathbf' || name === 'mathit' || name === 'boldsymbol' || name === 'vec' || name === 'hat' || name === 'bar' || name === 'tilde') {
+        return h('mstyle', { mathvariant: name === 'mathbf' || name === 'boldsymbol' ? 'bold' : 'normal' }, mathGroup(state))
+      }
+      if (name === 'text' || name === 'mathrm' || name === 'operatorname') {
+        const text = mathGroup(state)
+        return h('mtext', null, text)
+      }
+      if (name === 'left' || name === 'right') {
+        mathSkip(state)
+        let delimiter = state.s[state.i]
+        state.i += 1
+        if (delimiter === '\\') { delimiter = state.s[state.i]; state.i += 1 }
+        return h('mo', null, delimiter === '.' ? '' : delimiter)
+      }
+      const symbol = MATH_SYMBOLS[name]
+      if (symbol !== undefined) return h('mo', null, symbol)
+      return h('mtext', null, name)
+    }
+
+    /**
+     * Parse one atom: number, identifier, operator or command.
+     * @param state - parser cursor.
+     */
+    function mathAtom(state) {
+      mathSkip(state)
+      const char = state.s[state.i]
+      if (char === undefined) return null
+      if (char === '\\') return mathCommand(state)
+      if (char === '{') {
+        state.i += 1
+        return h('mrow', null, mathSeq(state, true))
+      }
+      if (/[0-9]/.test(char)) {
+        const from = state.i
+        while (state.i < state.s.length && /[0-9.]/.test(state.s[state.i])) state.i += 1
+        return h('mn', null, state.s.slice(from, state.i))
+      }
+      if (/[a-zA-Z]/.test(char)) {
+        state.i += 1
+        return h('mi', null, char)
+      }
+      state.i += 1
+      return h('mo', null, char)
+    }
+
+    /**
+     * Parse a sequence, attaching superscripts and subscripts to the atom
+     * before them.
+     * @param state - parser cursor.
+     * @param untilBrace - stop at the closing brace and consume it.
+     */
+    function mathSeq(state, untilBrace) {
+      const nodes = []
+      while (state.i < state.s.length) {
+        mathSkip(state)
+        const char = state.s[state.i]
+        if (char === undefined) break
+        if (char === '}') {
+          state.i += 1
+          if (untilBrace) return nodes
+          continue
+        }
+        if (char === '&') { state.i += 1; continue }
+        let atom = mathAtom(state)
+        if (atom === null) break
+        for (;;) {
+          mathSkip(state)
+          const next = state.s[state.i]
+          if (next !== '^' && next !== '_') break
+          state.i += 1
+          const argument = mathGroup(state)
+          atom = next === '^' ? h('msup', null, atom, argument) : h('msub', null, atom, argument)
+        }
+        nodes.push(atom)
+      }
+      return nodes
+    }
+
+    /**
+     * Render a LaTeX fragment as MathML. Unsupported commands degrade to their
+     * literal text, so nothing silently disappears.
+     * @param latex - the source between the dollar signs.
+     * @param display - display (block) or inline layout.
+     */
+    function mathNode(latex, display) {
+      const state = { s: String(latex ?? ''), i: 0 }
+      let nodes = []
+      try {
+        nodes = mathSeq(state, false)
+      } catch {
+        nodes = [h('mtext', null, String(latex ?? ''))]
+      }
+      return h('math', { display: display ? 'block' : 'inline', style: display ? { margin: '10px 0' } : undefined },
+        h('mrow', null, nodes))
+    }
+
+    /**
+     * Split a text run into plain spans and formula nodes, keeping the source
+     * offsets on the plain parts so annotations still line up.
+     * @param text - the run text.
+     * @param base - source offset of the run start.
+     * @param keyBase - key prefix for React.
+     */
+    function inlineWithMath(text, base, keyBase) {
+      const nodes = []
+      let index = 0
+      let plain = 0
+      let counter = 0
+      const pushPlain = (from, to) => {
+        if (to <= from) return
+        nodes.push(h('span', {
+          key: `${keyBase}p${counter++}`,
+          'data-s': base + from,
+          'data-e': base + to,
+        }, text.slice(from, to)))
+      }
+      while (index < text.length) {
+        const char = text[index]
+        if (char !== '$') { index += 1; continue }
+        const display = text[index + 1] === '$'
+        const fence = display ? '$$' : '$'
+        if (text[index - 1] === '\\') { index += fence.length; continue }
+        const close = text.indexOf(fence, index + fence.length)
+        if (close === -1) { index += fence.length; continue }
+        const body = text.slice(index + fence.length, close)
+        if (body.trim() === '') { index = close + fence.length; continue }
+        pushPlain(plain, index)
+        nodes.push(h('span', {
+          key: `${keyBase}m${counter++}`,
+          'data-math': '1',
+          'data-s': base + index,
+          'data-e': base + close + fence.length,
+          style: { display: display ? 'block' : 'inline-block', padding: '0 1px' },
+        }, mathNode(body, display)))
+        index = close + fence.length
+        plain = index
+      }
+      pushPlain(plain, text.length)
+      return nodes
+    }
+
     function renderDocument(source, annotations, onOpen) {
       return blocksOf(source).map((block, index) => {
         const key = `b${index}`
@@ -1526,6 +1771,7 @@ window.__ModuleLoader__.load({
       const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
       const isImage = IMAGE_EXTENSIONS.includes(extension)
       const isOffice = OFFICE_EXTENSIONS.includes(extension)
+      const isTable = extension === 'csv' || extension === 'tsv'
       const isPdf = extension === 'pdf'
 
       // In office text mode the visible text is the extracted one, so the
@@ -1924,6 +2170,7 @@ window.__ModuleLoader__.load({
             try {
               // Archived annotations stay out of the body, except the one being
               // jumped to: it must exist to be scrolled to and flashed.
+              if (isTable) return renderDelimited(source, extension === 'tsv' ? '\t' : ',')
               return renderDocument(source, annotations.filter(annotation => annotation.status !== 'archived' || annotation.id === props.focusId), openPanel)
             } catch (error) {
               return h('div', { key: 'render-error', style: { fontSize: 12, opacity: 0.75 } },
