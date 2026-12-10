@@ -4,7 +4,7 @@
 
 While reading a Markdown draft in the DSH right sidebar, select a passage and leave a comment — the way you would mark up a paper draft in the margin. Pending annotations travel with your next message as context for the turn; the agent reads, answers and archives them through a tool.
 
-> Version `0.1.0`, first public release. This is a **DSH plugin bundle** (a host module and a client module), not an MCP server and not a skill.
+> Version `0.1.0` — a DSH plugin bundle with a host module and a client module.
 
 ## Overview
 

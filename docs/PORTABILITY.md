@@ -2,12 +2,12 @@
 
 本文回答三个问题：这套东西是什么形态、能移植到哪些客户端、换一台机器好不好装；以及它的原创程度到底在哪一层。
 
-## 1. 形态：不是 MCP，不是 skill
+## 1. 形态：一个 DSH 插件包
 
 - 它是 **DSH 的 Cordis 插件包**：`index.js`（host，约 950 行）+ `client.js`（React，约 1400 行）+ `cordis.patch.yml`（插件行与配置）。
 - host 用 DSH 的 `webServer.register` / `tools.register` / `ctx.on('session/event')` / `agent/pre-step` / `sessionController.prompt`。
 - client 用 `window.__ModuleLoader__.load` 往 `sidebar.right.pane.tab`、`conversation.input.dock`、`sidebar.right.tab.document.actions` 这些 slot 里渲染。
-- 既不是 MCP server，也不是 skill；skill 只能写提示，MCP 只能暴露工具，二者都拿不到侧栏 UI。
+- 与 MCP server、skill 的差别在于职责：skill 只能写提示，MCP 只能暴露工具，二者都拿不到侧栏 UI。
 
 ## 2. 分层可移植矩阵
 
@@ -66,4 +66,5 @@ CHANGELOG.md
   4. "解决=归档 + 可召回 + 回复自动重新待发"是需求逼出来的闭环；
   5. 跳转归档条目必须先"临时渲染"该条，否则没有可定位节点。
 - **可复用价值**：第 1–5 条比代码本身更值得沉淀，是别人重做也会踩的坑。
+
 

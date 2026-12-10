@@ -4,7 +4,7 @@
 
 在 DeepSeek Harness（DSH）右侧栏阅读 Markdown 稿件时，可以选中一段文字留下批注，如同在纸稿页边做标记。待发批注会随后续消息作为上下文交给 agent；agent 通过工具读取、回复并归档。
 
-> 版本 `0.1.0`，首个公开版本。本项目是 **DSH 插件包**（host 与 client 两个模块），不是 MCP server，也不是 skill。
+> 版本 `0.1.0`，一款 DSH 插件包（host 与 client 两个模块）。
 
 ## 功能概览
 
