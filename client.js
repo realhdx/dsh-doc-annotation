@@ -32,6 +32,13 @@ window.__ModuleLoader__.load({
       pending: (n) => `${n} 条批注将随下一条消息发出`,
       view: '查看',
       skip: '本次不带',
+      insertOn: '插入批注',
+      insertOff: '本次不带',
+      insertHintOn: '批注会随下一条消息一起发出',
+      insertHintOff: '批注暂不发送，仍保留为草稿',
+      showList: '展开列表',
+      hideList: '收起列表',
+      applyChosen: '应用勾选',
       resolve: '解决',
       unresolve: '取消解决',
       archive: '归档',
@@ -2430,6 +2437,9 @@ window.__ModuleLoader__.load({
     /** Composer actions per session, so the renderer can insert quotes. */
     const actionsBySession = new Map()
 
+    /** Dock switch: should pending annotations follow the next message? */
+    let insertEnabled = true
+
     function inputActionsFor(sessionId) {
       return actionsBySession.get(sessionId)
     }
@@ -2451,7 +2461,11 @@ window.__ModuleLoader__.load({
       useEffect(() => { if (store.status === 'idle') refresh() }, [])
 
       const [hidden, setHidden] = useState(false)
-      const [sendError, setSendError] = useState('')
+      // Insertion is a switch: on (default) inserts the blocks so they ride
+      // the next message; off parks them as drafts until switched back on.
+      const [insertOn, setInsertOn] = useState(insertEnabled)
+      const [expanded, setExpanded] = useState(false)
+      const [chosen, setChosen] = useState(new Set())
       const pending = allAnnotations().filter(row => row.annotation.status === 'draft')
       const previousPhase = useRef(phase)
       const previousDraft = useRef(draft)
@@ -2461,7 +2475,9 @@ window.__ModuleLoader__.load({
       // Ids the user skipped for this message: keep as draft, do not insert.
       const skipped = useRef(new Set())
       useEffect(() => {
+        insertEnabled = insertOn
         if (phase === 'sending') return
+        if (!insertOn) return
         const actionsApi = inputActions ?? inputActionsFor(sessionId)
         if (!actionsApi) return
         for (const row of pending) {
@@ -2472,6 +2488,52 @@ window.__ModuleLoader__.load({
         }
       }, [pending.length, phase, sessionId])
 
+      // Flip the switch: on inserts everything pending, off pulls the blocks
+      // back out of the composer but keeps the annotations as drafts.
+      const flipInsert = () => {
+        const next = !insertOn
+        setInsertOn(next)
+        const actionsApi = inputActions ?? inputActionsFor(sessionId)
+        if (next) {
+          for (const row of pending) {
+            if (inserted.current.has(row.annotation.id)) continue
+            inserted.current.add(row.annotation.id)
+            actionsApi?.insertQuote(commentBlock(row.annotation))
+          }
+          return
+        }
+        let nextDraft = draft
+        for (const row of pending) {
+          inserted.current.delete(row.annotation.id)
+          nextDraft = nextDraft.split(commentBlock(row.annotation)).join('')
+        }
+        if (actionsApi && typeof actionsApi.setDraft === 'function') actionsApi.setDraft(nextDraft)
+      }
+      const applyChoice = () => {
+        const actionsApi = inputActions ?? inputActionsFor(sessionId)
+        let nextDraft = draft
+        for (const row of pending) {
+          const id = row.annotation.id
+          const block = commentBlock(row.annotation)
+          if (chosen.has(id)) {
+            if (inserted.current.has(id)) continue
+            inserted.current.add(id)
+            actionsApi?.insertQuote(block)
+            continue
+          }
+          inserted.current.delete(id)
+          nextDraft = nextDraft.split(block).join('')
+        }
+        if (actionsApi && typeof actionsApi.setDraft === 'function') actionsApi.setDraft(nextDraft)
+      }
+      const summariseAnnotation = (row) => {
+        const where = row.annotation.kind === 'region'
+          ? `第 ${row.annotation.page ?? 1} 页`
+          : `第 ${row.annotation.line ?? 0} 行`
+        const quote = String(row.annotation.quote ?? '').replace(/\s+/g, ' ').slice(0, 40)
+        const note = String(row.annotation.note ?? '').replace(/\s+/g, ' ').slice(0, 40)
+        return `${row.path.split(/[\\/]/).pop()} · ${where} · ${quote || note || '(无摘录)'}`
+      }
 
       useEffect(() => {
         const wasSending = previousPhase.current === 'sending'
@@ -2529,28 +2591,62 @@ window.__ModuleLoader__.load({
           background: C.card,
         }, rootStyle()),
       },
-      h('span', { style: { flex: 1 } }, sendError || T.pending(pending.length)),
-      // Skip means: do not deliver these with the next message. They are marked
-      // Skipping is not archiving: the annotation stays a draft, it just does not
-      // ride this message. Notifying the model is prevented by not inserting it
-      // again and by leaving it untouched when the message is sent.
+      // One switch: on = blocks ride the next message (default), off = they park
+      // as drafts. The list below lets you pick which ones go when you turn it
+      // back on.
+      h('label', {
+        style: { display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' },
+      },
+      h('input', {
+        type: 'checkbox',
+        checked: insertOn,
+        onChange: flipInsert,
+        style: { width: 14, height: 14, cursor: 'pointer' },
+      }),
+      h('span', { style: { fontWeight: insertOn ? 600 : 400, opacity: insertOn ? 1 : 0.65 } },
+        insertOn ? T.insertOn : T.insertOff)),
+      h('span', { style: { flex: 1, opacity: 0.7 } },
+        sendError || (insertOn ? T.insertHintOn : T.insertHintOff)),
       h('button', {
         type: 'button',
-        style: buttonStyle,
-        onClick: async () => {
-          setSendError('')
-          const actionsApi = inputActions ?? inputActionsFor(sessionId)
-          let next = draft
-          for (const row of pending) {
-            skipped.current.add(row.annotation.id)
-            inserted.current.delete(row.annotation.id)
-            const block = commentBlock(row.annotation)
-            next = next.split(block).join('')
-          }
-          if (actionsApi && typeof actionsApi.setDraft === 'function') actionsApi.setDraft(next)
-          setHidden(true)
+        style: Object.assign({ padding: '1px 6px', fontSize: 11 }, buttonStyle),
+        onClick: () => {
+          const next = !expanded
+          setExpanded(next)
+          if (next) setChosen(new Set(pending.map(row => row.annotation.id)))
         },
-      }, T.skip))
+      }, expanded ? T.hideList : `${T.showList} (${pending.length})`),
+      // The entry to the annotated view stays reachable even when a switch
+      // row is showing: it used to disappear behind the pending notice.
+      iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()),
+      expanded
+        ? h('div', { style: { flexBasis: '100%', display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 } },
+          pending.map((row) => h('label', {
+            key: row.annotation.id,
+            style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '1px 0' },
+          },
+          h('input', {
+            type: 'checkbox',
+            checked: chosen.has(row.annotation.id),
+            onChange: () => {
+              setChosen((current) => {
+                const next = new Set(current)
+                if (next.has(row.annotation.id)) next.delete(row.annotation.id)
+                else next.add(row.annotation.id)
+                return next
+              })
+            },
+            style: { width: 12, height: 12, cursor: 'pointer' },
+          }),
+          h('span', { style: { opacity: 0.85, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, summariseAnnotation(row)))),
+          h('div', { style: { display: 'flex', gap: 6, marginTop: 2 } },
+            h('button', {
+              type: 'button',
+              style: Object.assign({ padding: '1px 6px', fontSize: 11 }, buttonStyle),
+              onClick: () => applyChoice(),
+            }, T.applyChosen)))
+        : null
+      )
     }
 
     // ------------------------------------------------- document tab state
