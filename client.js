@@ -1118,7 +1118,7 @@ window.__ModuleLoader__.load({
      * @param annotations - ranges to highlight.
      * @param onOpen - click handler for a highlight.
      */
-    function decorateMarkdown(container, source, annotations, onOpen) {
+    function decorateMarkdown(container, source, annotations, onOpen, onDismiss) {
       const insideMath = (node) => {
         let element = node.parentElement
         while (element && element !== container) {
@@ -1234,9 +1234,70 @@ window.__ModuleLoader__.load({
         for (const textNode of current) paint(textNode, annotation.start, annotation.end, annotation)
       }
       const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
+      // A whole formula can be annotated too: paint the KaTeX element itself.
+      for (const annotation of annotations) {
+        if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
+        for (const mathNode of Array.from(container.querySelectorAll('[data-ms][data-me]'))) {
+          const ms = Number(mathNode.getAttribute('data-ms'))
+          const me = Number(mathNode.getAttribute('data-me'))
+          if (annotation.start > ms || annotation.end < me) continue
+          const colors = MARK_COLORS[annotation.status] ?? MARK_COLORS.draft
+          mathNode.setAttribute('data-ann', String(annotation.id))
+          mathNode.style.background = colors.background
+          mathNode.style.borderRadius = '3px'
+          mathNode.style.cursor = 'pointer'
+          if (annotation.note) mathNode.title = annotation.note
+        }
+      }
+      // Wrap a character range inside one text node (used by the quote fallback).
+      const paintAt = (textNode, localFrom, localTo, annotation) => {
+        const chars = Array.from(textNode.nodeValue ?? '')
+        if (localFrom < 0 || localTo > chars.length || localTo <= localFrom) return
+        const parent = textNode.parentNode
+        if (!parent) return
+        const mark = document.createElement('mark')
+        mark.setAttribute('data-ann', String(annotation.id))
+        mark.setAttribute('data-s', String(annotation.start))
+        mark.setAttribute('data-e', String(annotation.end))
+        if (annotation.note) mark.title = annotation.note
+        const colors = MARK_COLORS[annotation.status] ?? MARK_COLORS.draft
+        mark.style.background = colors.background
+        mark.style.borderBottom = colors.borderBottom
+        mark.textContent = chars.slice(localFrom, localTo).join('')
+        const head = chars.slice(0, localFrom).join('')
+        const tail = chars.slice(localTo).join('')
+        const fragment = document.createDocumentFragment()
+        if (head !== '') fragment.appendChild(document.createTextNode(head))
+        fragment.appendChild(mark)
+        if (tail !== '') fragment.appendChild(document.createTextNode(tail))
+        parent.replaceChild(fragment, textNode)
+      }
+
+      // If the mapped offsets did not touch any run, trust the annotation's own
+      // quote and wrap it where the rendered text actually shows it.
+      for (const annotation of annotations) {
+        if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
+        if (container.querySelector('mark[data-ann="' + String(annotation.id) + '"]') !== null) continue
+        const quote = String(annotation.quote ?? '').trim()
+        if (quote === '') continue
+        const finder = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
+        let found = finder.nextNode()
+        while (found) {
+          const value = found.nodeValue ?? ''
+          const at = value.indexOf(quote)
+          if (at >= 0 && !insideMath(found)) {
+            paintAt(found, at, at + quote.length, annotation)
+            break
+          }
+          found = finder.nextNode()
+        }
+      }
       container.onclick = (event) => {
         const mark = event.target?.closest?.('mark[data-ann]')
-        if (!mark) return
+        if (!mark) {
+          if (typeof onDismiss === 'function') onDismiss()
+          return
+        }
         event.stopPropagation()
         const annotation = byId.get(mark.getAttribute('data-ann'))
         if (annotation) onOpen(annotation, event)
@@ -2425,7 +2486,7 @@ window.__ModuleLoader__.load({
         decorateMarkdown(root, source, visible.concat(composing), (annotation, event) => {
           if (annotation && annotation.id === '__draft__') return
           openPanel(annotation, event)
-        })
+        }, () => setPopover(null))
         return undefined
       }, [isMarkdown, mdHtml, source, annotationsSignature, panel, props.focusId])
 
@@ -2465,9 +2526,46 @@ window.__ModuleLoader__.load({
         }
         const start = offsetAt(range.startContainer, range.startOffset)
         const end = offsetAt(range.endContainer, range.endOffset)
-        if (start === null || end === null) return
-        const from = Math.min(start, end)
-        const to = Math.max(start, end)
+        // Selecting inside a formula (KaTeX) has no text offsets: snap the
+        // boundary to the formula's own source range so it can be annotated.
+        const mathAncestor = (node) => {
+          let element = node && node.nodeType === 3 ? node.parentElement : node
+          while (element && element !== rootRef.current) {
+            if (element.hasAttribute?.('data-ms') && element.hasAttribute?.('data-me')) return element
+            element = element.parentElement
+          }
+          return null
+        }
+        const startMath = mathAncestor(range.startContainer)
+        const endMath = mathAncestor(range.endContainer)
+        if (startMath === null && endMath === null && (start === null || end === null)) return
+        let from = start === null && startMath ? Number(startMath.getAttribute('data-ms')) : start
+        let to = end === null && endMath ? Number(endMath.getAttribute('data-me')) : end
+        if (startMath && Number(startMath.getAttribute('data-ms')) < from) from = Number(startMath.getAttribute('data-ms'))
+        if (endMath && Number(endMath.getAttribute('data-me')) > to) to = Number(endMath.getAttribute('data-me'))
+        if (from === null || to === null) return
+        // A drifted mapping must never produce a wrong range: when the computed
+        // length disagrees with the selected text, locate the quote in the source.
+        const quoteText = String(selection.toString())
+        if (quoteText !== '' && Math.abs(to - from) !== quoteText.length) {
+          let block = range.commonAncestorContainer
+          if (block && block.nodeType === 3) block = block.parentElement
+          while (block && block !== rootRef.current && !(block.hasAttribute && block.hasAttribute('data-s'))) block = block.parentElement
+          const blockStart = block && block.hasAttribute && block.hasAttribute('data-s') ? Number(block.getAttribute('data-s')) : 0
+          const blockEnd = block && block.hasAttribute && block.hasAttribute('data-e') ? Number(block.getAttribute('data-e')) : source.length
+          const local = source.slice(blockStart, blockEnd).indexOf(quoteText)
+          if (local >= 0) {
+            from = blockStart + local
+            to = from + quoteText.length
+          } else {
+            const global = source.indexOf(quoteText)
+            if (global >= 0) { from = global; to = global + quoteText.length }
+          }
+        }
+        const low = Math.min(from, to)
+        const high = Math.max(from, to)
+        from = low
+        to = high
         if (to - from < 1) return
         const rect = range.getBoundingClientRect()
         // Keep the strip off the selected line: below it normally, above it when

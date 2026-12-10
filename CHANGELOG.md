@@ -1,3 +1,9 @@
+## 0.2.11 (2026-12-11)
+
+- **公式区可以选中并加批注**：在 KaTeX 公式里拖选时，选区边界吸附到该公式的源码范围（`$...$`/`$$...$$` 原文），保存后批注覆盖整条公式，公式本身会加上批注底色。
+- **批注范围不再错位**：选区偏移与选中文字长度不一致时，用选中文字在块内（找不到再全文）定位；高亮时若偏移没有命中任何文本，也按批注自己的 quote 在渲染文本中定位后包裹。这样即使个别段落的映射有偏差，批注范围也不会落到别的段落上。
+- **点击空白收起浮条**：在稿面上点击没选中文字的地方，引用/批注浮条会立刻消失。
+- 真实鼠标验证（CDP `Input.dispatchMouseEvent`）：公式之后的正文 `灭对下一周期的影响超`、作者行 `i Han,^1^ Qiang Zho`、靠后的通信作者行 `信作者：qzhong@ca`、公式 `$$2\pi\rho R^{3}...$$` 四处保存后 `source.slice(start,end) === quote` 全部为真；空白点击后浮条数量为 0。
 ## 0.2.10 (2026-12-11)
 
 - **修复选区偏移在文档后半段失准**：映射改为**按块**——markdown-it 给每个渲染块打上它来自的源码范围（`data-s`/`data-e`），块内只在该片段里对齐文本；一个块的偏差不会再推移后面所有块（之前作者行、正文后半段会选不中或得到零长度区间）。
@@ -124,6 +130,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 
