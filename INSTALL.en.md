@@ -2,7 +2,7 @@
 
 [简体中文](INSTALL.md) · **English**
 
-Two paths, pick one. **Either way, restart DeepSeek Harness (DSH) afterwards.**
+Two paths, pick one; **installation finishes with a restart of DeepSeek Harness (DSH)**.
 
 ## 1. Install it yourself
 
@@ -80,3 +80,4 @@ Remove `dsh-doc-annotation` from `dependencies` and `dsh.profile.bundles`, delet
 | No comment icon | check the bundle id in `dsh.profile.bundles`, restart DSH |
 | `GET /doc-annotation/all` returns 404 | host module not loaded; reinstall and restart |
 | Annotations listed but no highlight | the file changed (anchors moved) or you are in the built-in preview; open the annotated view |
+

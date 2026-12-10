@@ -2,7 +2,7 @@
 
 **简体中文** · [English](INSTALL.en.md)
 
-两条路，任选其一，**装完都要重启 DeepSeek Harness（DSH）**。
+两条路，任选其一；**安装完成后需要重启 DeepSeek Harness（DSH）**。
 
 ## 一、自己装
 
@@ -80,3 +80,4 @@ node <插件目录>\tools\parse-smoke.mjs                                       
 | 没有批注图标 | 确认 bundles 里有 `dsh-doc-annotation`，重启 DSH |
 | `GET /doc-annotation/all` 404 | host 模块没加载，重装后重启 |
 | 列表有批注但正文不高亮 | 文件被改过（锚点偏移），或你在内置预览里；打开批注视图 |
+
