@@ -9,15 +9,154 @@
  * file path, never inside the workspace or git.
  */
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 /** Cordis function-plugin name. */
 export const name = 'doc-annotation'
 
 /** The route carrier and the tool registry. */
 export const inject = ['webServer', 'tools']
+
+/** Served file types and the cap for the raw-bytes route. */
+const MAX_SERVE_BYTES = 64 * 1024 * 1024
+
+/** Extensions whose pages the host renders itself through the Office kit. */
+const OFFICE_EXTENSIONS = new Set(['doc', 'docx', 'odt', 'rtf', 'ppt', 'pptx', 'xls', 'xlsx'])
+
+/** Page images cached per document version. */
+const MAX_CACHED_PAGES = 240
+
+/**
+ * The lowercase extension of a path.
+ * @param target - absolute file path.
+ * @returns the extension without the dot, or an empty string.
+ */
+function extensionOf(target) {
+  const match = /\.([A-Za-z0-9]+)$/.exec(target)
+  return match === null ? '' : match[1].toLowerCase()
+}
+
+/**
+ * Classify a file by extension.
+ * @param extension - lowercase extension.
+ * @returns 'text', 'pdf', or 'office'.
+ */
+function formatOf(extension) {
+  if (OFFICE_EXTENSIONS.has(extension)) return 'office'
+  if (extension === 'pdf') return 'pdf'
+  return 'text'
+}
+
+/**
+ * The Content-Type to serve a file with.
+ * @param target - absolute file path.
+ * @returns a media type.
+ */
+function mediaTypeOf(target) {
+  const extension = extensionOf(target)
+  if (extension === 'pdf') return 'application/pdf'
+  if (extension === 'png') return 'image/png'
+  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg'
+  if (extension === 'webp') return 'image/webp'
+  if (extension === 'svg') return 'image/svg+xml'
+  return 'text/plain; charset=utf-8'
+}
+
+/**
+ * Build the Office kit's deferred-read source for one file. The kit only needs
+ * a stable key, a version, and a bounded reader; the session scope used by the
+ * model-facing tools is not required.
+ * @param fsService - the host filesystem service.
+ * @param target - absolute file path.
+ * @returns the source object the kit expects.
+ */
+async function officeSource(fsService, target) {
+  const resolved = await fsService.resolve(target, {})
+  const info = await fsService.stat(resolved)
+  return {
+    key: `${target}#${info.version}`,
+    version: info.version,
+    bytes: info.size,
+    async read(signal, maxBytes) {
+      const bytes = await fsService.readBytes(resolved, signal, maxBytes)
+      return { bytes, version: info.version }
+    },
+  }
+}
+
+/**
+ * Render one page of an Office document, using the on-disk cache when the
+ * document version has not changed.
+ * @param ctx - host context.
+ * @param settings - effective settings.
+ * @param target - absolute file path.
+ * @param extension - lowercase extension.
+ * @param page - 1-based page number.
+ * @param dpi - render resolution.
+ * @returns the PNG bytes plus page count and missing fonts.
+ */
+async function renderPage(ctx, settings, target, extension, page, dpi) {
+  const kit = typeof ctx.get === 'function' ? ctx.get('officeKit') : undefined
+  const fsService = typeof ctx.get === 'function' ? ctx.get('fs') : undefined
+  if (kit === undefined) throw new Error('the Office converter is unavailable in this profile')
+  if (fsService === undefined) throw new Error('the host filesystem service is unavailable')
+  const info = await stat(target)
+  const key = createHash('sha1').update(`${target}|${info.size}|${info.mtimeMs}|${page}|${dpi}`).digest('hex')
+  const directory = join(storeDirectory(settings), 'pages')
+  const cached = join(directory, `${key}.png`)
+  const cachedMeta = join(directory, `${key}.json`)
+  try {
+    const png = await readFile(cached)
+    const meta = JSON.parse(await readFile(cachedMeta, 'utf8'))
+    return { png, pageCount: meta.pageCount, missingFonts: meta.missingFonts ?? [] }
+  } catch { /* cache miss: render below */ }
+  const source = await officeSource(fsService, target)
+  const result = await kit.renderImages({
+    extension,
+    source,
+    pages: [page],
+    dpi,
+    maxImages: 1,
+    maxPixels: 16000000,
+    maxDimension: 5000,
+    maxBytes: 12000000,
+  }, AbortSignal.timeout(180000))
+  const image = result.images?.[0]
+  if (image === undefined) throw new Error(`page ${page} was not rendered`)
+  await mkdir(directory, { recursive: true })
+  await writeFile(cached, image.png)
+  await writeFile(cachedMeta, JSON.stringify({ pageCount: result.pageCount, missingFonts: result.missingFonts ?? [] }))
+  await trimPageCache(directory)
+  return { png: image.png, pageCount: result.pageCount, missingFonts: result.missingFonts ?? [] }
+}
+
+/**
+ * Keep the page cache bounded by deleting the least recently written entries.
+ * @param directory - the page cache directory.
+ */
+async function trimPageCache(directory) {
+  try {
+    const { readdir } = await import('node:fs/promises')
+    const names = (await readdir(directory)).filter(name => name.endsWith('.png'))
+    if (names.length <= MAX_CACHED_PAGES) return
+    const stats = []
+    for (const name of names) {
+      try {
+        const info = await stat(join(directory, name))
+        stats.push({ name, mtimeMs: info.mtimeMs })
+      } catch { /* vanished */ }
+    }
+    stats.sort((a, b) => a.mtimeMs - b.mtimeMs)
+    const { unlink } = await import('node:fs/promises')
+    for (const entry of stats.slice(0, stats.length - MAX_CACHED_PAGES)) {
+      await unlink(join(directory, entry.name)).catch(() => {})
+      await unlink(join(directory, entry.name.replace(/\.png$/, '.json'))).catch(() => {})
+    }
+  } catch { /* cache trimming is best effort */ }
+}
 
 /** Request bodies are small JSON objects; anything larger is hostile. */
 const MAX_BODY_BYTES = 64 * 1024
@@ -186,14 +325,64 @@ function annotationsOf(store, path) {
  * @param limit - maximum annotations kept per file.
  * @returns a complete annotation, or a failure reason.
  */
+/** Largest crop image kept inline in the store (base64 characters). */
+const MAX_CROP_CHARS = 160000
+
+/**
+ * Clamp a page-relative rectangle to 0..1.
+ * @param rect - untrusted rectangle.
+ * @returns the normalized rectangle, or undefined when unusable.
+ */
+function normalizeRect(rect) {
+  if (!rect || typeof rect !== 'object') return undefined
+  const x = Number(rect.x)
+  const y = Number(rect.y)
+  const w = Number(rect.w ?? rect.width)
+  const h = Number(rect.h ?? rect.height)
+  if (![x, y, w, h].every(value => Number.isFinite(value))) return undefined
+  if (w <= 0 || h <= 0) return undefined
+  // Fit the rectangle inside the page instead of clipping it at the edge: a
+  // box starting at y = 1 would otherwise collapse to zero height.
+  const width = Math.min(w, 1)
+  const height = Math.min(h, 1)
+  const left = Math.min(Math.max(x, 0), 1 - width)
+  const top = Math.min(Math.max(y, 0), 1 - height)
+  return { x: round4(left), y: round4(top), w: round4(width), h: round4(height) }
+}
+
+/**
+ * Round a fraction to four decimals so the store stays readable.
+ * @param value - number in 0..1.
+ * @returns the rounded number.
+ */
+function round4(value) {
+  return Math.round(value * 10000) / 10000
+}
+
 function normalizeAnnotation(input, existing, limit) {
   if (!input || typeof input !== 'object') return { error: 'annotation must be an object' }
+  const kind = input.kind === 'region' || existing?.kind === 'region' ? 'region' : 'text'
   const quote = typeof input.quote === 'string' ? input.quote.trim() : ''
-  if (quote === '') return { error: 'quote must be a non-empty string' }
-  const start = Number.isInteger(input.start) ? input.start : existing?.start
-  const end = Number.isInteger(input.end) ? input.end : existing?.end
-  if (!Number.isInteger(start) || !Number.isInteger(end) || end < start) {
-    return { error: 'start and end must be integers with end >= start' }
+  const note = typeof input.note === 'string' ? input.note : ''
+  let start = Number.isInteger(input.start) ? input.start : existing?.start
+  let end = Number.isInteger(input.end) ? input.end : existing?.end
+  let page = Number.isInteger(input.page) ? input.page : existing?.page
+  let rect = normalizeRect(input.rect) ?? (existing?.rect ? normalizeRect(existing.rect) : undefined)
+  let crop = typeof input.crop === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(input.crop)
+    ? input.crop
+    : existing?.crop
+  if (typeof crop === 'string' && crop.length > MAX_CROP_CHARS) crop = undefined
+  if (kind === 'region') {
+    if (!Number.isInteger(page) || page < 1) return { error: 'page must be a positive integer for a region annotation' }
+    if (rect === undefined) return { error: 'rect must be {x, y, w, h} in 0..1 for a region annotation' }
+    if (quote === '' && note.trim() === '') return { error: 'a region annotation needs a note or a quote' }
+    if (!Number.isInteger(start)) start = 0
+    if (!Number.isInteger(end)) end = 0
+  } else {
+    if (quote === '') return { error: 'quote must be a non-empty string' }
+    if (!Number.isInteger(start) || !Number.isInteger(end) || end < start) {
+      return { error: 'start and end must be integers with end >= start' }
+    }
   }
   if (limit !== undefined && existing === undefined && limit <= 0) return { error: 'no annotation slots left' }
   const status = STATUSES.includes(input.status) ? input.status : 'draft'
@@ -201,8 +390,16 @@ function normalizeAnnotation(input, existing, limit) {
   return {
     value: {
       id: typeof input.id === 'string' && input.id !== '' ? input.id : `an_${randomUUID()}`,
+      kind,
       quote,
-      note: typeof input.note === 'string' ? input.note : '',
+      note,
+      ...(kind === 'region'
+        ? {
+          page,
+          rect,
+          ...(typeof crop === 'string' ? { crop } : {}),
+        }
+        : {}),
       start,
       end,
       line: Number.isInteger(input.line) ? input.line : (existing?.line ?? 0),
@@ -419,6 +616,144 @@ function rejectionStatus(ctx, req) {
  * @param status - status filter, when any.
  * @returns a bounded plain-text listing.
  */
+/**
+ * Turn the crops stored on region annotations into attachment refs the tool
+ * result can carry as image blocks.
+ * @param ctx - host context.
+ * @param files - store entries keyed by path.
+ * @param status - optional status filter.
+ * @returns attachment refs, oldest first.
+ */
+async function collectCropAttachments(ctx, files, status) {
+  const attachments = typeof ctx.get === 'function' ? ctx.get('attachments') : undefined
+  if (attachments === undefined) return []
+  const images = []
+  for (const [path, entry] of Object.entries(files ?? {})) {
+    for (const annotation of entry?.annotations ?? []) {
+      if (status !== undefined && annotation.status !== status) continue
+      if (annotation.status === 'archived') continue
+      if (annotation.kind !== 'region' || typeof annotation.crop !== 'string') continue
+      const match = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(annotation.crop)
+      if (match === null) continue
+      const bytes = Buffer.from(match[2], 'base64')
+      if (bytes.byteLength > 400_000) continue
+      images.push({ bytes, mediaType: match[1], path, annotation })
+    }
+  }
+  if (images.length === 0) return []
+  const refs = []
+  for (const image of images.slice(-8)) {
+    try {
+      const saved = await attachments.saveImages([{
+        data: image.bytes,
+        mediaType: image.mediaType,
+        name: `annotation-${image.annotation.id}.png`,
+      }])
+      if (Array.isArray(saved) && saved[0] !== undefined) refs.push(saved[0])
+    } catch { /* attachments unavailable: the text still carries the coords */ }
+  }
+  return refs
+}
+
+/**
+ * Read one entry of a ZIP container (DOCX/ODT) into bytes.
+ * @param buffer - the archive bytes.
+ * @param wanted - entry name to find.
+ * @returns the inflated bytes, or undefined when absent.
+ */
+async function readZipEntry(buffer, wanted) {
+  const { inflateRawSync } = await import('node:zlib')
+  let end = -1
+  for (let index = buffer.length - 22; index >= 0 && index > buffer.length - 66000; index -= 1) {
+    if (buffer.readUInt32LE(index) === 0x06054b50) { end = index; break }
+  }
+  if (end < 0) return undefined
+  const count = buffer.readUInt16LE(end + 10)
+  let offset = buffer.readUInt32LE(end + 16)
+  for (let index = 0; index < count; index += 1) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) return undefined
+    const method = buffer.readUInt16LE(offset + 10)
+    const compressedSize = buffer.readUInt32LE(offset + 20)
+    const nameLength = buffer.readUInt16LE(offset + 28)
+    const extraLength = buffer.readUInt16LE(offset + 30)
+    const commentLength = buffer.readUInt16LE(offset + 32)
+    const localOffset = buffer.readUInt32LE(offset + 42)
+    const name = buffer.slice(offset + 46, offset + 46 + nameLength).toString('utf8')
+    if (name === wanted) {
+      const localNameLength = buffer.readUInt16LE(localOffset + 26)
+      const localExtraLength = buffer.readUInt16LE(localOffset + 28)
+      const start = localOffset + 30 + localNameLength + localExtraLength
+      const raw = buffer.slice(start, start + compressedSize)
+      return method === 0 ? raw : inflateRawSync(raw)
+    }
+    offset += 46 + nameLength + extraLength + commentLength
+  }
+  return undefined
+}
+
+/**
+ * Turn a DOCX document part into plain text with paragraph breaks.
+ * @param xml - word/document.xml contents.
+ * @returns the extracted text.
+ */
+function docxXmlToText(xml) {
+  const paragraphs = xml.split(/<w:p[ >]/).slice(1)
+  const out = []
+  for (const paragraph of paragraphs) {
+    const pieces = []
+    for (const match of paragraph.matchAll(/<w:t(?: [^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g)) {
+      if (match[1] !== undefined) pieces.push(match[1])
+      else if (match[0].startsWith('<w:tab')) pieces.push('\t')
+      else pieces.push('\n')
+    }
+    const text = pieces.join('')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&')
+      .replace(/[ \t]+\n/g, '\n')
+      .trim()
+    if (text !== '') out.push(text)
+  }
+  return out.join('\n\n')
+}
+
+/**
+ * Extract readable text from an Office document without third-party packages.
+ * DOCX and ODT are ZIP+XML; the LibreOffice kit covers the remaining binary
+ * formats through a plain-text conversion.
+ * @param ctx - host context.
+ * @param target - absolute file path.
+ * @returns the extracted text.
+ */
+async function extractDocumentText(ctx, target) {
+  const extension = extensionOf(target)
+  const bytes = await readFile(target)
+  if (extension === 'docx') {
+    const part = await readZipEntry(bytes, 'word/document.xml')
+    if (part === undefined) throw new Error('word/document.xml not found in the archive')
+    return docxXmlToText(part.toString('utf8'))
+  }
+  if (extension === 'odt') {
+    const part = await readZipEntry(bytes, 'content.xml')
+    if (part === undefined) throw new Error('content.xml not found in the archive')
+    return part.toString('utf8')
+      .replace(/<text:p[^>]*>/g, '\n\n').replace(/<text:tab\/>/g, '\t').replace(/<[^>]+>/g, '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+      .replace(/\n{3,}/g, '\n\n').trim()
+  }
+  const kit = typeof ctx.get === 'function' ? ctx.get('officeKit') : undefined
+  const fsService = typeof ctx.get === 'function' ? ctx.get('fs') : undefined
+  if (kit === undefined || fsService === undefined) throw new Error(`text extraction for .${extension} needs the Office converter`)
+  const source = await officeSource(fsService, target)
+  const output = await kit.convertTo({
+    extension,
+    source,
+    format: 'txt',
+    output: { owner: 'doc-annotation', name: `text-${Date.now()}.txt` },
+  }, AbortSignal.timeout(180000))
+  return await readFile(output.path, 'utf8')
+}
+
 function renderList(files, status) {
   const lines = []
   let shown = 0
@@ -431,7 +766,10 @@ function renderList(files, status) {
       if (status === undefined && annotation.status === 'archived') continue
       total += 1
       if (shown >= LIMIT) continue
-      const head = `- [${annotation.status}] ${entry.path}:${annotation.line} ${annotation.id}`
+      const where = annotation.kind === 'region'
+        ? `page ${annotation.page}`
+        : `line ${annotation.line}`
+      const head = `- [${annotation.status}] ${entry.path}:${where} ${annotation.id}`
       const quote = annotation.quote.length > 160 ? `${annotation.quote.slice(0, 160)}…` : annotation.quote
       lines.push(head, `  quote: ${quote.replace(/\s+/g, ' ')}`, `  note: ${(annotation.note || '(none)').replace(/\s+/g, ' ')}`)
       const replies = Array.isArray(annotation.replies) ? annotation.replies : []
@@ -518,8 +856,20 @@ async function recordDelivery(settings, drafts, mode, text) {
  * @returns the message block.
  */
 function commentBlock(annotation) {
+  const header = `## User Comment · ${annotation.id}`
+  if (annotation.kind === 'region') {
+    const rect = annotation.rect ?? {}
+    const percent = (value) => `${Math.round(Number(value ?? 0) * 100)}%`
+    return [
+      header,
+      `Where: page ${annotation.page} · region x ${percent(rect.x)} y ${percent(rect.y)} w ${percent(rect.w)} h ${percent(rect.h)}`,
+      `Quote: ${String(annotation.quote ?? '').replace(/\s+/g, ' ') || '(无摘录，按位置定位)'}`,
+      `Comment: ${annotation.note || '(无备注)'}`,
+      'Look at the page region yourself: a crop of it is stored with the annotation as crop (data URL), the page is page N of the same file, and the page image is at /doc-annotation/page. Do not ask the user to describe it.',
+    ].join('\n')
+  }
   return [
-    `## User Comment · ${annotation.id}`,
+    header,
     `File: ${annotation.line} 行`,
     `Quote: ${String(annotation.quote ?? '').replace(/\s+/g, ' ')}`,
     `Comment: ${annotation.note || '(无备注)'}`,
@@ -602,6 +952,39 @@ async function sendDraftAnnotations(ctx, settings, sessionId) {
  */
 export function apply(ctx, config) {
   const settings = settingsOf(config)
+
+  // Resume after a client-side restart: tools/restart-and-wake.ps1 leaves a
+  // marker, and the host queues that prompt back into the session so the work
+  // continues without the user re-typing anything.
+  ctx.effect(() => {
+    const marker = join(storeDirectory(settings), '.resume.json')
+    const timer = setTimeout(async () => {
+      let payload
+      try {
+        payload = JSON.parse(await readFile(marker, 'utf8'))
+      } catch {
+        return
+      }
+      try {
+        const at = Date.parse(String(payload?.at ?? ''))
+        if (!Number.isFinite(at) || Date.now() - at > 15 * 60 * 1000) return
+        const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
+        const text = typeof payload?.prompt === 'string' && payload.prompt !== ''
+          ? payload.prompt
+          : '继续上一个任务。'
+        const controller = typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
+        if (sessionId === '' || controller === undefined) return
+        await controller.prompt({
+          sessionId,
+          requestId: randomUUID(),
+          content: [{ type: 'text', text }],
+          mode: 'queue',
+        }, AbortSignal.timeout(15000))
+        await rename(marker, `${marker}.done`).catch(() => {})
+      } catch { /* resume is best effort */ }
+    }, 8000)
+    return () => clearTimeout(timer)
+  }, 'doc-annotation: resume after restart')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -795,6 +1178,215 @@ export function apply(ctx, config) {
     },
   }), 'doc-annotation: POST /doc-annotation/send')
 
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/file',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') {
+        sendPreflight(res)
+        return
+      }
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { error: 'GET only' })
+        return
+      }
+      const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+      const requested = url.searchParams.get('path') ?? ''
+      if (requested === '') {
+        sendJson(res, 400, { error: 'path is required' })
+        return
+      }
+      const resolved = await resolveDocumentPath(ctx, requested)
+      if (resolved === undefined) {
+        sendJson(res, 404, { error: `not found: ${requested}` })
+        return
+      }
+      try {
+        const info = await stat(resolved.target)
+        if (info.size > MAX_SERVE_BYTES) {
+          sendJson(res, 413, { error: `file is ${info.size} bytes; limit is ${MAX_SERVE_BYTES}` })
+          return
+        }
+        const bytes = await readFile(resolved.target)
+        res.statusCode = 200
+        res.setHeader('content-type', mediaTypeOf(resolved.target))
+        res.setHeader('content-length', String(bytes.length))
+        res.setHeader('cache-control', 'no-store')
+        res.setHeader('access-control-allow-origin', '*')
+        res.end(bytes)
+      } catch (error) {
+        sendJson(res, 404, { error: String(error?.message ?? error) })
+      }
+    },
+  }), 'doc-annotation: GET /doc-annotation/file')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/pages',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') {
+        sendPreflight(res)
+        return
+      }
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { error: 'GET only' })
+        return
+      }
+      const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+      const requested = url.searchParams.get('path') ?? ''
+      if (requested === '') {
+        sendJson(res, 400, { error: 'path is required' })
+        return
+      }
+      const resolved = await resolveDocumentPath(ctx, requested)
+      if (resolved === undefined) {
+        sendJson(res, 404, { error: `not found: ${requested}` })
+        return
+      }
+      const extension = extensionOf(resolved.target)
+      sendJson(res, 200, {
+        format: formatOf(extension),
+        extension,
+        renderer: formatOf(extension) === 'office' ? 'host' : formatOf(extension) === 'pdf' ? 'client' : 'text',
+        relative: resolved.relative,
+      })
+    },
+  }), 'doc-annotation: GET /doc-annotation/pages')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/page',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') {
+        sendPreflight(res)
+        return
+      }
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { error: 'GET only' })
+        return
+      }
+      const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+      const requested = url.searchParams.get('path') ?? ''
+      const page = Math.max(1, Number.parseInt(url.searchParams.get('n') ?? '1', 10) || 1)
+      const dpi = Math.min(220, Math.max(72, Number.parseInt(url.searchParams.get('dpi') ?? '110', 10) || 110))
+      if (requested === '') {
+        sendJson(res, 400, { error: 'path is required' })
+        return
+      }
+      const resolved = await resolveDocumentPath(ctx, requested)
+      if (resolved === undefined) {
+        sendJson(res, 404, { error: `not found: ${requested}` })
+        return
+      }
+      const extension = extensionOf(resolved.target)
+      if (formatOf(extension) === 'text') {
+        sendJson(res, 400, { error: 'text files have no page images; use /doc-annotation/read' })
+        return
+      }
+      try {
+        const rendered = await renderPage(ctx, settings, resolved.target, extension, page, dpi)
+        res.statusCode = 200
+        res.setHeader('content-type', 'image/png')
+        res.setHeader('content-length', String(rendered.png.length))
+        res.setHeader('x-page-count', String(rendered.pageCount ?? ''))
+        res.setHeader('x-missing-fonts', String((rendered.missingFonts ?? []).length))
+        res.setHeader('cache-control', 'no-store')
+        res.setHeader('access-control-allow-origin', '*')
+        res.end(rendered.png)
+      } catch (error) {
+        sendJson(res, 500, { error: String(error?.message ?? error), code: error?.code })
+      }
+    },
+  }), 'doc-annotation: GET /doc-annotation/page')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/log',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') { sendPreflight(res); return }
+      if (req.method !== 'POST') { sendJson(res, 405, { error: 'POST only' }); return }
+      const body = await readBody(req)
+      if (body === undefined) { sendJson(res, 400, { error: 'expected a small JSON body' }); return }
+      try {
+        const line = `${new Date().toISOString()} ${String(body.message ?? '').slice(0, 4000)}\n`
+        const file = join(storeDirectory(settings), 'client-errors.log')
+        const previous = await readFile(file, 'utf8').catch(() => '')
+        await writeFile(file, (previous + line).slice(-200_000))
+        sendJson(res, 200, { ok: true })
+      } catch (error) {
+        sendJson(res, 500, { error: String(error?.message ?? error) })
+      }
+    },
+  }), 'doc-annotation: POST /doc-annotation/log')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/tool-check',
+    handler: async (req, res) => {
+      try {
+        const store = await readStore(settings)
+        const text = renderList(store.files, undefined)
+        const images = await collectCropAttachments(ctx, store.files, undefined)
+        sendJson(res, 200, {
+          textLength: text.length,
+          textHead: text.slice(0, 300),
+          imageCount: images.length,
+          firstImage: images[0] === undefined ? null : {
+            mediaType: images[0].mediaType,
+            bytes: images[0].bytes,
+          },
+        })
+      } catch (error) {
+        sendJson(res, 500, { error: String(error?.message ?? error) })
+      }
+    },
+  }), 'doc-annotation: GET /doc-annotation/tool-check')
+
+  // Extracted text for Office documents, so Word files can also be annotated by
+  // selecting real words instead of framing a bitmap.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/text',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') { sendPreflight(res); return }
+      if (req.method !== 'GET') { sendJson(res, 405, { error: 'GET only' }); return }
+      const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+      const requested = url.searchParams.get('path') ?? ''
+      if (requested === '') { sendJson(res, 400, { error: 'path is required' }); return }
+      const resolved = await resolveDocumentPath(ctx, requested)
+      if (resolved === undefined) { sendJson(res, 404, { error: `not found: ${requested}` }); return }
+      try {
+        const text = await extractDocumentText(ctx, resolved.target)
+        sendJson(res, 200, { text, relative: resolved.relative, extension: extensionOf(resolved.target) })
+      } catch (error) {
+        sendJson(res, 500, { error: String(error?.message ?? error) })
+      }
+    },
+  }), 'doc-annotation: GET /doc-annotation/text')
+
+  // pdf.js and its worker ship with the plugin so the PDF view works offline.
+  for (const asset of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path: `/doc-annotation/vendor/${asset}`,
+      handler: async (req, res) => {
+        if (req.method === 'OPTIONS') { sendPreflight(res); return }
+        try {
+          const file = join(dirname(fileURLToPath(import.meta.url)), 'vendor', 'pdfjs', asset)
+          const bytes = await readFile(decodeURIComponent(file))
+          res.statusCode = 200
+          res.setHeader('content-type', 'text/javascript; charset=utf-8')
+          res.setHeader('content-length', String(bytes.length))
+          res.setHeader('cache-control', 'public, max-age=86400')
+          res.setHeader('access-control-allow-origin', '*')
+          res.end(bytes)
+        } catch (error) {
+          sendJson(res, 404, { error: String(error?.message ?? error) })
+        }
+      },
+    }), `doc-annotation: GET /doc-annotation/vendor/${asset}`)
+  }
+
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if (event?.type !== 'user/message') return
     const blocks = Array.isArray(event.content) ? event.content : []
@@ -906,8 +1498,24 @@ export function apply(ctx, config) {
       required: ['action'],
     },
     output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: value }],
+      schema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          images: { type: 'array' },
+        },
+        required: ['text'],
+      },
+      // Region annotations carry a crop; hand it over as an image block so the
+      // model looks at the area instead of asking the user to describe it.
+      render: (_args, value) => {
+        const text = typeof value === 'string' ? value : String(value?.text ?? '')
+        const blocks = [{ type: 'text', text }]
+        for (const ref of Array.isArray(value?.images) ? value.images : []) {
+          blocks.push({ type: 'image', attachment: ref })
+        }
+        return blocks
+      },
     },
     async execute(args) {
       const action = String(args.action ?? '')
@@ -922,7 +1530,9 @@ export function apply(ctx, config) {
           if (typeof args.file === 'string' && args.file !== '' && path !== args.file) continue
           files[path] = entry
         }
-        return renderList(files, wanted)
+        const text = renderList(files, wanted)
+        const images = await collectCropAttachments(ctx, files, wanted)
+        return { text, images }
       }
       if (action === 'resolve' || action === 'reopen' || action === 'archive') {
         if (ids.length === 0) return `ids is required for ${action}.`
@@ -976,6 +1586,29 @@ export function apply(ctx, config) {
     },
   }), 'doc-annotation: annotations tool')
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

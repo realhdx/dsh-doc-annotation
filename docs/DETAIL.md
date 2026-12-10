@@ -112,3 +112,94 @@ Host 新增三条只读路由，供前端渲染 PDF 与 Office 文档：
 ## 区域批注的投递原则（0.2）
 
 文本锚点与区域锚点**都要带上下文**，缺一不可：文本锚点带引文与行号，区域锚点带页码、矩形与该区域裁图。agent 依据位置自行取上下文，不要求用户在批注里描述"这里是什么"。
+
+## 页视图（M1，已实测）
+
+Office 系文档在批注视图里按页显示：Host 用 `officeKit.renderImages` 出 PNG，前端逐页 `<img>` + 透明覆盖层拖框。
+
+实测链路（2026-12-10，DSH 0.2.2-rc.5）：
+
+1. 打开 `.docx` → 右侧显示第 1 页页图（935×1210，dpi 110）；
+2. 在页面上拖出矩形 → 出现虚线框与气泡（textarea + 取消 / 添加批注）；
+3. 写意见点保存 → 落库为 `{kind:'region', page, rect:{x,y,w,h}, note, crop}`，`rect` 已归一化（示例 `x 0.1652 y 0.2135 w 0.4748 h 0.0954`）；
+4. 保存后页面上出现实线红框（锚点来自存储），输入框上方提示"1 条批注将随下一条消息发出"；
+5. `crop` 是客户端 canvas 裁出的区域小图（示例 2070 字符 base64，约 1.5 KB）。
+
+已知交互细节：
+
+- 只有拖动距离超过页面 1% 才生成批注，单击不会产生空框；
+- 气泡里的意见为必填（`note` 不能为空），因为位图本身没有文字可引用；
+- `pointermove` 必须在 `setState` 之前读取 `getBoundingClientRect()`，否则 React 会把 `currentTarget` 置空导致整块视图崩溃（已修，事故记录见 REVIEW）。
+
+### 工具附图（M1 完成）
+
+`annotations` 工具的 `list` 返回 `{text, images}`，`render` 把 `images` 输出为 `{type:'image', attachment}` 块（与 `office_render` 同形），因此 agent 能直接看到区域裁图。装配逻辑：批注里的 `crop`（data URL）解码为字节 → `attachments.saveImages()` → 附件引用；最多最近 8 张、单张 ≤400 KB，附件服务缺失时静默降级，文本里仍带坐标。
+
+自检路由 `GET /doc-annotation/tool-check` 复用同一段装配逻辑并回报结果，实测：
+
+```json
+{"textLength":113,"textHead":"- [sent] .tmp/fmt/probe.docx:page 1 an_62baf20c…","imageCount":1,"firstImage":{"mediaType":"image/png","bytes":1536}}
+```
+
+## PDF 视图（M2，已实测）
+
+PDF 由插件自己用 **pdf.js** 渲染（`vendor/pdfjs/` 随包发布，Host 路由 `/doc-annotation/vendor/*` 提供，离线可用），每页渲到 canvas，并按 `getTextContent()` 建立可选中文本层。
+
+两种批注方式，实测均可用：
+
+| 方式 | 操作 | 结果 |
+|---|---|---|
+| 选文字 | 直接拖选页面文字（默认模式，不铺覆盖层） | 气泡显示 `引用：…`，保存后落库带 `quote` |
+| 框区域 | 点「框选区域」后拖矩形，再点「退出框选」 | 落库带 `rect`（归一化） |
+
+实测记录（`.tmp/fmt/probe.pdf`，1 页）：
+
+```json
+{"page":1,"rect":{"x":0.1914,"y":0.9705,"w":0.4568,"h":0.0295},"quote":"Second line for selection testing.","note":"…"}
+{"page":1,"rect":{"x":0.1557,"y":0.2384,"w":0.5223,"h":0.0672},"quote":"","note":"…"}
+```
+
+### 矩形必须 fit-inside
+
+`normalizeRect` 原来先定左上角、再按 `1-left` 收缩宽高，于是贴着页底/页右的选区会算出 `height = 0` 而被拒绝（实测 `y: 1, h: 0.0295` → HTTP 400）。现在改为**先定宽高、再把左上角压回页内**：
+
+```js
+const width = Math.min(w, 1)
+const height = Math.min(h, 1)
+const left = Math.min(Math.max(x, 0), 1 - width)
+const top = Math.min(Math.max(y, 0), 1 - height)
+```
+
+客户端同样如此，并在宽高退化为 0 时退回整页矩形 `{0,0,1,1}`，避免纯文本选区（只有一行高）保存失败。
+
+### 已知缺口
+
+- PDF 的区域批注暂未生成 `crop`（Office 那条链路有）；文字选区本身已带 `quote`，位置由 `page + rect` 表达。
+- 大 PDF 首屏只渲染当前页，翻页按需加载。
+
+## Word 文字模式（M3，已实测）
+
+Office 文档有两种视图，用页签工具条的 `● 页面 / ○ 文字` 切换：
+
+- **页面**：页图 + 区域框选（M1 那套）
+- **文字**：Host 提取纯文本，用现有 Markdown 渲染器展示，于是**选字批注复用文本锚点**（字符区间 + 行号）
+
+提取走 `GET /doc-annotation/text?path=`：
+
+| 格式 | 做法 |
+|---|---|
+| `.docx` | 自带 ZIP 读取（中央目录 + `inflateRaw`）→ `word/document.xml` → 按 `<w:t>`/`<w:tab>`/`<w:br>` 抽段落并解实体 |
+| `.odt` | `content.xml` 去标签 |
+| `.doc/.ppt/.xls` | `officeKit.convertTo({format:'txt'})` |
+
+实测（`.tmp/fmt/probe.docx`）：
+
+```json
+{"kind":"text","start":15,"end":34,"line":3,
+ "quote":"一段：用于验证 Word 渲染与提取。","note":"…"}
+```
+
+### 两个必须记住的坑
+
+1. **选区必须针对提取文本**：视图显示的是 `extracted.text`，但 `AnnotatedView` 的 `source` 原本取 DocPane 传来的原始字节解码结果（docx 二进制当 UTF-8 读，全是乱码），于是 `quote` 落库成 `"\u0001\u0000…"`。修法是 `source = officeText ?? …`。
+2. **effect 的依赖数组是渲染期求值**：`useEffect(..., [isOffice, officeMode, path])` 若引用了声明在后面的 `const`，会抛 `ReferenceError: Cannot access 'isOffice' before initialization`，整块槽位静默崩溃、右侧一片空白且不进错误日志。必须把 effect 放在这些 const 之后。

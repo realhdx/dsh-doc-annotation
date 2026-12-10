@@ -1,3 +1,17 @@
+## 0.2.0 (in progress)
+
+- Word 文字模式（M3）：`GET /doc-annotation/text` 提取 DOCX/ODT/其余 Office 文本（自带 ZIP 解析，无第三方依赖）；`● 页面 / ○ 文字` 切换，选字批注复用文本锚点（实测 `quote` 为中文原文）。
+- PDF 视图：pdf.js 随包发布 + `/doc-annotation/vendor/*` 静态路由；canvas 渲染 + 文本层，支持选字批注与框选批注（实测落库）。矩形改为 fit-inside，修掉贴边选区 HTTP 400。
+- 页视图跑通：页图逐页加载、拖框选区、气泡写意见、保存时 client 端 canvas 裁剪 `crop`；页面上已存批注按 `rect` 画成红框。
+- 客户端错误上报 `POST /doc-annotation/log`：`window.error`、`unhandledrejection` 与页视图异常写入 `storage/doc-annotation/client-errors.log`（本次靠它定位 `currentTarget` 为 null 的崩溃）。
+- 列表对区域批注显示"第 N 页"，不再落到"第 0 行"。
+- `annotations` 工具的 `list` 现在附带区域裁图（image 块），agent 直接看图定位；新增 `GET /doc-annotation/tool-check` 自检路由。
+
+- Office 文档（doc/docx/odt/rtf/ppt/pptx/xls/xlsx）走 Host 页图：新增 `/doc-annotation/file`、`/doc-annotation/pages`、`/doc-annotation/page` 三条只读路由，页图按 `path|size|mtime|page|dpi` 缓存，命中约 35 ms。
+- 批注新增 `kind: "region"`：`{page, rect:{x,y,w,h}}` 归一化到页面 0..1，可带 `crop`（该区域的小图 data URL），供 agent 直接查看。
+- 投递文本对区域批注输出 `Where: page N · region x/y/w/h`，并明确要求 agent 自己看裁剪图与页面文本，不要求用户描述。
+- 客户端新增页视图：逐页加载、拖框选区、气泡写意见、保存时用 canvas 裁剪区域。
+- 重启辅助：`tools/restart-and-wake.ps1` 写恢复标记，Host 在启动 8 秒后把"继续"提示塞回原会话。
 # Changelog
 
 All notable changes to this project. The format follows Keep a Changelog; versions follow SemVer.
@@ -37,4 +51,9 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
+
+
+
+
 
