@@ -53,7 +53,7 @@ dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）�
 
 ## 数据位置
 
-`<profile>/storage/doc-annotation/annotations.json`：不写工作区、不进版本控制、不随插件目录同步。
+`<profile>/storage/doc-annotation/annotations.json`：批注单独存放在这里，工作区保持原样，也不必为它改动版本控制。
 
 ## 已知限制
 
@@ -81,6 +81,7 @@ tools/backfill-archived-at.mjs 旧记录时间戳补全
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
 
 
 

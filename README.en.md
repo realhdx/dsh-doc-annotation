@@ -53,7 +53,7 @@ Details: [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Where annotations live
 
-`<profile>/storage/doc-annotation/annotations.json`, outside the workspace, out of version control, and not synced with the plugin folder.
+`<profile>/storage/doc-annotation/annotations.json`: annotations live on their own here, so the workspace stays untouched and version control needs no change.
 
 ## Known limitations
 
@@ -81,6 +81,7 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
