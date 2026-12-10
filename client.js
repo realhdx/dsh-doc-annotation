@@ -2495,12 +2495,18 @@ window.__ModuleLoader__.load({
       return `${name} · ${where} · ${text || '(无摘录)'}`
     }
 
+    /** Render the dock, surfacing a throw instead of vanishing silently. */
+    function DockSafe(props) {
+      try {
+        return Dock(props)
+      } catch (error) {
+        const text = String(error?.message ?? error)
+        return h('div', { style: { fontSize: 11, color: '#c0392b', padding: '2px 10px' } }, '批注坞渲染失败：' + text)
+      }
+    }
+
     function Dock(props) {
       const { inputActions, useInput } = props
-      useEffect(() => {
-        if (!inputActions) return
-        report('dock inputActions: ' + Object.keys(inputActions).join(','))
-      }, [inputActions])
       const sessionId = props.sessionId ?? props.session?.id ?? ''
       if (sessionId) lastSessionId = sessionId
       useEffect(() => {
@@ -2557,42 +2563,28 @@ window.__ModuleLoader__.load({
       // One row, always rendered. The pending extras are chosen by a boolean
       // instead of an early return: an early return is what made the whole dock
       // disappear whenever annotations were queued.
-      // Single row, always rendered. The switch is the master control, each list
-      // item toggles on its own, and every change applies immediately — no
-      // "apply" step.
-      // Insert the pending blocks once when the dock first sees them: the
-      // switch defaults to on, so the composer must already carry them.
-      const primed = useRef(false)
-      useEffect(() => {
-        if (primed.current || pending.length === 0) return
-        primed.current = true
-        setChosen(new Set(pending.map(row => row.annotation.id)))
-        if (!insertOn) return
-        for (const row of pending) {
-          const id = row.annotation.id
-          const block = commentBlock(row.annotation)
-          if (insertedBlocks.has(id)) continue
-          if (draft.includes(block)) { insertedBlocks.add(id); continue }
-          insertedBlocks.add(id)
-          const actionsApi = inputActions ?? inputActionsFor(sessionId)
-          if (actionsApi) actionsApi.insertQuote(block)
-        }
-      }, [pending.length])
+        // Insert any pending block that is not in the composer yet. The guard is
+        // persisted, so this runs once per annotation even across restarts; new
+        // annotations are picked up because the id is simply not in it yet.
+        useEffect(() => {
+          if (pending.length === 0) return
+          setChosen((current) => {
+            const next = new Set(current)
+            for (const row of pending) next.add(row.annotation.id)
+            return next
+          })
+          if (!insertOn) return
+          for (const row of pending) {
+            const id = row.annotation.id
+            if (insertedBlocks.has(id)) continue
+            const block = commentBlock(row.annotation)
+            if (draft.includes(block)) { insertedBlocks.add(id); continue }
+            insertedBlocks.add(id)
+            const actionsApi = inputActions ?? inputActionsFor(sessionId)
+            if (actionsApi) actionsApi.insertQuote(block)
+          }
+        }, [pending.length, insertOn, sessionId])
 
-      // Self-heal duplicated blocks: a second copy of the same quote can only
-      // be an accident (two dock instances inserting at once), never intent.
-      useEffect(() => {
-        const actionsApi = inputActions ?? inputActionsFor(sessionId)
-        if (!actionsApi || typeof actionsApi.setDraft !== 'function') return
-        let next = draft
-        for (const row of pending) {
-          const block = commentBlock(row.annotation)
-          const first = next.indexOf(block)
-          if (first < 0) continue
-          next = next.slice(0, first + block.length) + next.slice(first + block.length).split(block).join('')
-        }
-        if (next !== draft) actionsApi.setDraft(next)
-      }, [draft, pending.length])
 
       const showPending = pending.length > 0 && !hidden
       const delivery = store.lastDelivery
@@ -2944,7 +2936,7 @@ window.__ModuleLoader__.load({
           name: 'conversation.input.dock',
           id: 'doc-annotation-dock',
           order: 20,
-        }, (props) => h(Dock, Object.assign({}, props, {
+        }, (props) => h(DockSafe, Object.assign({}, props, {
           onAutoOpen: (address) => {
             openView(address)
             try { ctx.sidebarRight.openTab('annotated') } catch { /* sidebar not mounted */ }
