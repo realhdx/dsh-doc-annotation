@@ -62,7 +62,6 @@ mklink /J "%USERPROFILE%\.dsh\profiles\desktop\node_modules\dsh-doc-annotation" 
 关掉 DeepSeek Harness 再启动。打开任一 Markdown 预览，工具栏右侧应出现批注图标。
 
 ### 5. 核验
-
 ```powershell
 # 端口从应用 URL 或启动输出里取，形如 http://127.0.0.1:<port>
 Invoke-WebRequest 'http://127.0.0.1:<port>/doc-annotation/all' -UseBasicParsing
@@ -72,6 +71,15 @@ node <插件目录>\tools\parse-smoke.mjs      # 期望 parse-smoke: PASS
 ```
 
 界面上：预览工具栏出现批注图标 → 点开进入批注视图 → 选中文字出现「引用 / 批注」→ agent 侧能看到 `annotations` 工具。
+
+### 进入批注视图
+
+0.1.0 的入口有两个：
+
+1. 右侧栏标签条右侧的「+」→ `开始` 页里的「批注视图」条目（若显示）；
+2. 会话中已有批注时，输入框上方的 dock 会自动打开批注视图页签。
+
+**已知缺陷**：Markdown 预览工具栏里的批注图标在 0.2.2-rc.5 上未渲染，因此从预览一键进入的入口缺失，计划在 0.1.1 补齐。在补齐之前，可先在与 agent 的对话中让它创建一条批注（或使用已有批注），由 dock 自动打开页签。
 
 ---
 
