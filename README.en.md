@@ -26,7 +26,7 @@ The annotated view picks a renderer per file: text formats take text annotations
 | `.pptx` `.xlsx` | Page view | ✅ | ✅ | Same conversion, paginated per slide or sheet |
 | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.bmp` | Image view | — | ✅ | Drag a region; a click on empty space dismisses the strip |
 
-Formulas inside paginated files (PDF/Word/PPT/Excel) are drawn by the converter as page content and **cannot be selected individually**; use Markdown when you need to annotate a formula on its own.
+Formulas inside paginated files (PDF/Word/PPT/Excel) are drawn by the converter as page content: they cannot be selected character by character, but you can annotate them by **dragging a region** over them.
 
 ## Overview
 
@@ -100,6 +100,7 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 

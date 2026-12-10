@@ -26,7 +26,7 @@ dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）�
 | `.pptx` `.xlsx` | 页面视图 | ✅ | ✅ | 同上，按幻灯片/工作表分页，可翻页批注 |
 | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.bmp` | 图片视图 | — | ✅ | 拖框选中区域，点空白即收条 |
 
-页面型文件（PDF/Word/PPT/Excel）里的公式由转换后的排版引擎绘制，属于页面内容，**不可单独选中**；需要逐条批注公式请用 Markdown。
+页面型文件（PDF/Word/PPT/Excel）里的公式由转换后的排版引擎绘制，属于页面内容：不能像正文那样逐字选中，但可以**框选该区域**批注。
 
 ## 功能概览
 
@@ -101,6 +101,7 @@ tools/backfill-archived-at.mjs 旧记录时间戳补全
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
 
 
 
