@@ -10,7 +10,7 @@ That ticket was issued long ago. **People with paper wrote the note beside the v
 
 dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent, it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
-It is a DSH plugin bundle (a host module and a client module), version `0.2.0`. **The pen goes back in your hand**, and the tool becomes the efficient help it was meant to be.
+It is a DSH plugin bundle (a host module and a client module), version `0.2.18`. **The pen goes back in your hand**, and the tool becomes the efficient help it was meant to be.
 
 ## Supported formats
 
@@ -46,7 +46,7 @@ Pick one path; installation finishes with a DSH restart.
 
 | Install it yourself | Hand it to an AI |
 | --- | --- |
-| Download the ZIP and its `.sha256` from the [v0.2.0 release](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.2.0) and follow [INSTALL.md](INSTALL.md). | Send the line below to an agent that can operate the target machine; it follows [the AI deploy guide](docs/AI-DEPLOY.md) and verifies the result. |
+| Download the ZIP and its `.sha256` from the [v0.2.18 release](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.2.0) and follow [INSTALL.md](INSTALL.md). | Send the line below to an agent that can operate the target machine; it follows [the AI deploy guide](docs/AI-DEPLOY.md) and verifies the result. |
 
 ```text
 Download the latest dsh-doc-annotation release from https://github.com/realhdx/dsh-doc-annotation/releases
@@ -82,6 +82,12 @@ Details: [docs/CONFIG.md](docs/CONFIG.md).
 - A saved annotation enters the input as a quote; the composer API only appends, so **the plugin cannot retract an inserted block** — press Backspace to remove it, while the switch merely stops future insertions.
 - Interface changes take effect after a DSH restart, since client modules load at start-up.
 - Records archived before 0.1.0 carry an estimated `archivedAt`, marked `archivedAtInferred`.
+
+
+### Formula glyphs and quote text (0.2.17+)
+
+- Select `K`, `=`, a subscript `2`, or the second `K_k` inside a rendered formula: only the selected glyph is highlighted. The note stores the selected glyphs (`prefix`) and which occurrence was picked (`suffix`).
+- The quote button inserts the selected glyphs or visible text (for example `K k`, `下文考察 Φ 的两种形式`), never the whole LaTeX or Markdown source.
 
 ## Layout
 
