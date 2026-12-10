@@ -3141,6 +3141,7 @@ window.__ModuleLoader__.load({
                 style: buttonStyle,
                 onClick: async () => {
                   await post('/doc-annotation/delete', { path, ids: [panel.annotation.id] })
+                  removeCommentBlock(panel.annotation.id)
                   setPanel(null)
                   await refresh()
                 },
@@ -3410,7 +3411,7 @@ window.__ModuleLoader__.load({
             await refresh()
           },
         }, annotation.status === 'archived' || annotation.status === 'resolved' ? T.continueDiscussion : T.resolve),
-        h('button', { type: 'button', style: buttonStyle, onClick: async () => { await post('/doc-annotation/delete', { path, ids: [annotation.id] }); await refresh() } }, T.remove)))
+        h('button', { type: 'button', style: buttonStyle, onClick: async () => { await post('/doc-annotation/delete', { path, ids: [annotation.id] }); removeCommentBlock(annotation.id); await refresh() } }, T.remove)))
 
       // Grouped view: one section per file, in stored order.
       const body = groupByFile
@@ -3482,6 +3483,41 @@ window.__ModuleLoader__.load({
       },
     }
 
+    /** Current composer text per session, mirrored from the dock. */
+    const draftTextBySession = new Map()
+
+    /** Remove one comment block from the composer text, keeping the rest. */
+    function stripCommentBlock(text, marker) {
+      const start = text.indexOf(marker)
+      if (start < 0) return text
+      const lineStart = text.lastIndexOf('\n', start - 1) + 1
+      const nextMarker = text.indexOf('\n## User Comment · ', start + marker.length)
+      const end = nextMarker >= 0 ? nextMarker : text.length
+      const head = text.slice(0, lineStart).replace(/\n+$/, '')
+      const tail = text.slice(end).replace(/^\n+/, '')
+      const joined = head === '' ? tail : tail === '' ? head : head + '\n\n' + tail
+      return joined.replace(/\n{3,}/g, '\n\n').trimEnd()
+    }
+
+    /**
+     * Deleting an unsent annotation must also drop its quote from the composer:
+     * a blue block without an annotation is a ghost the user cannot explain.
+     */
+    function removeCommentBlock(annotationId) {
+      const id = String(annotationId ?? '')
+      if (id === '') return
+      const marker = '## User Comment · ' + id
+      for (const [session, inputActions] of actionsBySession) {
+        const current = String(draftTextBySession.get(session) ?? '')
+        if (!current.includes(marker)) continue
+        const next = stripCommentBlock(current, marker)
+        try { inputActions?.setDraft?.(next) } catch { /* composer unavailable */ }
+        draftTextBySession.set(session, next)
+        break
+      }
+      insertedBlocks.remove(id)
+    }
+
     function summariseRow(row) {
       const where = row.annotation.kind === 'region'
         ? L(`第 ${row.annotation.page ?? 1} 页`, `page ${row.annotation.page ?? 1}`)
@@ -3521,6 +3557,7 @@ window.__ModuleLoader__.load({
       }, [sessionId, inputActions])
 
       const draft = useInput ? useInput(s => s.draft) : ''
+      if (sessionId) draftTextBySession.set(sessionId, String(draft ?? ''))
       const phase = useInput ? useInput(s => s.phase) : 'plain'
       const [, force] = useState(0)
       useEffect(() => subscribe('*', () => force(n => n + 1)), [])
