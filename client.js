@@ -2455,6 +2455,23 @@ window.__ModuleLoader__.load({
       const pending = allAnnotations().filter(row => row.annotation.status === 'draft')
       const previousPhase = useRef(phase)
       const previousDraft = useRef(draft)
+      // The blocks go into the composer automatically: "insert" is the default,
+      // so the only manual choice left is to skip them for this message.
+      const inserted = useRef(new Set())
+      // Ids the user skipped for this message: keep as draft, do not insert.
+      const skipped = useRef(new Set())
+      useEffect(() => {
+        if (phase === 'sending') return
+        const actionsApi = inputActions ?? inputActionsFor(sessionId)
+        if (!actionsApi) return
+        for (const row of pending) {
+          if (skipped.current.has(row.annotation.id)) continue
+          if (inserted.current.has(row.annotation.id)) continue
+          inserted.current.add(row.annotation.id)
+          actionsApi.insertQuote(commentBlock(row.annotation))
+        }
+      }, [pending.length, phase, sessionId])
+
 
       useEffect(() => {
         const wasSending = previousPhase.current === 'sending'
@@ -2465,6 +2482,7 @@ window.__ModuleLoader__.load({
         if (pending.length === 0) return
         void (async () => {
           for (const row of pending) {
+            if (skipped.current.has(row.annotation.id)) continue
             if (store.settings.clearOnSend) await post('/doc-annotation/delete', { path: row.path, ids: [row.annotation.id] })
             else await post('/doc-annotation/status', { path: row.path, ids: [row.annotation.id], status: 'sent' })
           }
@@ -2512,24 +2530,27 @@ window.__ModuleLoader__.load({
         }, rootStyle()),
       },
       h('span', { style: { flex: 1 } }, sendError || T.pending(pending.length)),
+      // Skip means: do not deliver these with the next message. They are marked
+      // Skipping is not archiving: the annotation stays a draft, it just does not
+      // ride this message. Notifying the model is prevented by not inserting it
+      // again and by leaving it untouched when the message is sent.
       h('button', {
         type: 'button',
         style: buttonStyle,
         onClick: async () => {
-          const actionsApi = actions()
-          if (!actionsApi) {
-            setSendError('没有会话，无法插入批注')
-            return
-          }
           setSendError('')
-          // Same delivery as the 引用 button: the block goes into the composer
-          // as a quote, so it rides the message the user sends next instead of
-          // becoming a separate pending message.
-          for (const row of pending) actionsApi.insertQuote(commentBlock(row.annotation))
-          await refresh()
+          const actionsApi = inputActions ?? inputActionsFor(sessionId)
+          let next = draft
+          for (const row of pending) {
+            skipped.current.add(row.annotation.id)
+            inserted.current.delete(row.annotation.id)
+            const block = commentBlock(row.annotation)
+            next = next.split(block).join('')
+          }
+          if (actionsApi && typeof actionsApi.setDraft === 'function') actionsApi.setDraft(next)
+          setHidden(true)
         },
-      }, '插入批注'),
-      h('button', { type: 'button', style: buttonStyle, onClick: () => setHidden(true) }, T.skip))
+      }, T.skip))
     }
 
     // ------------------------------------------------- document tab state
