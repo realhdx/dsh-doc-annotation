@@ -1,5 +1,6 @@
 ## 0.2.0 (in progress)
 
+- dock 的「立即发送」改为「插入批注」：批注块以引用形式进入输入框，不再产生独立的待发送消息。
 - 新增 `tools/format-matrix.mjs`：12 种格式 × 打开/文本/转换/公式/文字批注/区域批注 的自动化矩阵，跑完自动删除自己造的批注，不污染会话。
 - csv/tsv 渲染为表格（保留单元格源码偏移，选中仍可批注）；Markdown 支持 LaTeX 公式（MathML，含 frac/sqrt/上下标/希腊字母/算子/aligned）。Word/PDF 保持页面视图，公式随页渲染。
 - 修复图片视图点空白不收条：`boxRef` 在按下时未清空，单击复用了上一次的框；现每次按下重置，单击即收条（已实测：拖框出条 → 点空白框与浮条一起消失）。
@@ -61,6 +62,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

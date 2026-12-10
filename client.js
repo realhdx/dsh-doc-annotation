@@ -2516,24 +2516,19 @@ window.__ModuleLoader__.load({
         type: 'button',
         style: buttonStyle,
         onClick: async () => {
-          if (!sessionId) {
-            setSendError('没有会话，无法发送')
+          const actionsApi = actions()
+          if (!actionsApi) {
+            setSendError('没有会话，无法插入批注')
             return
           }
           setSendError('')
-          const result = await post('/doc-annotation/send', { session: sessionId })
-          if (result && result.error === undefined && result.sent === 0) {
-            setSendError(String(result.message ?? '没有待发送的批注') + '（随上一条消息发出后就不会再单独发）')
-            await refresh()
-            return
-          }
-          if (result && result.error) {
-            setSendError(`发送失败：${result.error}`)
-            return
-          }
+          // Same delivery as the 引用 button: the block goes into the composer
+          // as a quote, so it rides the message the user sends next instead of
+          // becoming a separate pending message.
+          for (const row of pending) actionsApi.insertQuote(commentBlock(row.annotation))
           await refresh()
         },
-      }, '立即发送'),
+      }, '插入批注'),
       h('button', { type: 'button', style: buttonStyle, onClick: () => setHidden(true) }, T.skip))
     }
 
