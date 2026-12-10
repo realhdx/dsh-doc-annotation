@@ -203,3 +203,14 @@ Office 文档有两种视图，用页签工具条的 `● 页面 / ○ 文字` �
 
 1. **选区必须针对提取文本**：视图显示的是 `extracted.text`，但 `AnnotatedView` 的 `source` 原本取 DocPane 传来的原始字节解码结果（docx 二进制当 UTF-8 读，全是乱码），于是 `quote` 落库成 `"\u0001\u0000…"`。修法是 `source = officeText ?? …`。
 2. **effect 的依赖数组是渲染期求值**：`useEffect(..., [isOffice, officeMode, path])` 若引用了声明在后面的 `const`，会抛 `ReferenceError: Cannot access 'isOffice' before initialization`，整块槽位静默崩溃、右侧一片空白且不进错误日志。必须把 effect 放在这些 const 之后。
+
+## 统一视图（0.2 修订，按用户反馈）
+
+用户反馈三点：面板黑底黑字看不清、不能用回车确认、页面/文字两个模式割裂。对应改动：
+
+- **Office 统一走 pdf.js**：Host 新增 `GET /doc-annotation/pdf?path=`，用 `officeKit.convert()` 把 docx/pptx/xlsx 转成 PDF 并缓存（`storage/doc-annotation/pdf/`，上限 40 个），前端一律用 `PdfPane` 渲染。于是 docx 也只有**一个视图**：既能直接选字，也能拖框，`● 页面 / ○ 文字` 切换已移除。
+- **气泡跟随主题**：两处气泡从写死的深色 `rgba(24,24,27,0.94)` 改为 `C.panel` / `C.text` / `C.border`，浅色主题下不再黑底黑字。
+- **回车保存**：气泡的 textarea 增加 `onKeyDown`，`Enter` 保存、`Shift+Enter` 换行，与 Markdown 批注面板一致。
+- **点击已有框可编辑**：`PdfPane` 页面容器加了命中测试，点击落在某条批注的 `rect` 内即打开该批注面板。
+
+实测：`/doc-annotation/pdf?path=.tmp/fmt/probe.docx` → 200，35607 字节，magic `%PDF`；视图里 docx 正常显示为 PDF 页面，已有批注按 `rect` 画红框，选字后气泡为浅色且可读。

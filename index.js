@@ -725,6 +725,56 @@ function docxXmlToText(xml) {
  * @param target - absolute file path.
  * @returns the extracted text.
  */
+/**
+ * Convert one Office document to PDF bytes, cached per file version so repeat
+ * views do not pay the conversion cost again.
+ * @param ctx - host context.
+ * @param settings - effective settings.
+ * @param target - absolute file path.
+ * @param extension - lowercase extension.
+ * @returns the PDF bytes.
+ */
+async function officeAsPdf(ctx, settings, target, extension) {
+  const kit = typeof ctx.get === 'function' ? ctx.get('officeKit') : undefined
+  const fsService = typeof ctx.get === 'function' ? ctx.get('fs') : undefined
+  if (kit === undefined) throw new Error('the Office converter is unavailable in this profile')
+  if (fsService === undefined) throw new Error('the host filesystem service is unavailable')
+  const info = await stat(target)
+  const directory = join(storeDirectory(settings), 'pdf')
+  const key = createHash('sha1').update(`${target}|${info.size}|${info.mtimeMs}`).digest('hex')
+  const cached = join(directory, `${key}.pdf`)
+  try {
+    return await readFile(cached)
+  } catch { /* cache miss */ }
+  const source = await officeSource(fsService, target)
+  const result = await kit.convert({ extension, source }, AbortSignal.timeout(180000))
+  const bytes = result.pdf
+  await mkdir(directory, { recursive: true })
+  await writeFile(cached, bytes)
+  await trimPdfCache(directory)
+  return bytes
+}
+
+/**
+ * Keep the converted-PDF cache bounded.
+ * @param directory - cache directory.
+ */
+async function trimPdfCache(directory) {
+  try {
+    const { readdir, unlink } = await import('node:fs/promises')
+    const names = (await readdir(directory)).filter(name => name.endsWith('.pdf'))
+    if (names.length <= 40) return
+    const stats = []
+    for (const name of names) {
+      try { stats.push({ name, mtimeMs: (await stat(join(directory, name))).mtimeMs }) } catch { /* vanished */ }
+    }
+    stats.sort((a, b) => a.mtimeMs - b.mtimeMs)
+    for (const entry of stats.slice(0, stats.length - 40)) {
+      await unlink(join(directory, entry.name)).catch(() => {})
+    }
+  } catch { /* best effort */ }
+}
+
 async function extractDocumentText(ctx, target) {
   const extension = extensionOf(target)
   const bytes = await readFile(target)
@@ -1364,6 +1414,39 @@ export function apply(ctx, config) {
     },
   }), 'doc-annotation: GET /doc-annotation/text')
 
+  // Office documents are converted to PDF so the client can render them with
+  // pdf.js: a real text layer means one view where you can both select words
+  // and frame a region, which is what users expect.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/pdf',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') { sendPreflight(res); return }
+      if (req.method !== 'GET') { sendJson(res, 405, { error: 'GET only' }); return }
+      const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+      const requested = url.searchParams.get('path') ?? ''
+      if (requested === '') { sendJson(res, 400, { error: 'path is required' }); return }
+      const resolved = await resolveDocumentPath(ctx, requested)
+      if (resolved === undefined) { sendJson(res, 404, { error: `not found: ${requested}` }); return }
+      const extension = extensionOf(resolved.target)
+      if (formatOf(extension) !== 'office') {
+        sendJson(res, 400, { error: 'only Office documents are converted; serve native PDFs through /file' })
+        return
+      }
+      try {
+        const bytes = await officeAsPdf(ctx, settings, resolved.target, extension)
+        res.statusCode = 200
+        res.setHeader('content-type', 'application/pdf')
+        res.setHeader('content-length', String(bytes.length))
+        res.setHeader('cache-control', 'no-store')
+        res.setHeader('access-control-allow-origin', '*')
+        res.end(bytes)
+      } catch (error) {
+        sendJson(res, 500, { error: String(error?.message ?? error) })
+      }
+    },
+  }), 'doc-annotation: GET /doc-annotation/pdf')
+
   // pdf.js and its worker ship with the plugin so the PDF view works offline.
   for (const asset of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
     ctx.effect(() => ctx.webServer.register({
@@ -1586,6 +1669,8 @@ export function apply(ctx, config) {
     },
   }), 'doc-annotation: annotations tool')
 }
+
+
 
 
 

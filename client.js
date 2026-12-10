@@ -517,8 +517,8 @@ window.__ModuleLoader__.load({
           try {
             const pdfjs = await import(`${apiBase()}/doc-annotation/vendor/pdf.min.mjs`)
             pdfjs.GlobalWorkerOptions.workerSrc = `${apiBase()}/doc-annotation/vendor/pdf.worker.min.mjs`
-            const doc = await pdfjs.getDocument({ url: `${apiBase()}/doc-annotation/file?path=${encodeURIComponent(path)}` }).promise
-            if (cancelled) return
+            const sourceUrl = props.pdfUrl ?? `${apiBase()}/doc-annotation/file?path=${encodeURIComponent(path)}`
+            const doc = await pdfjs.getDocument({ url: sourceUrl }).promise
             viewer.current = doc
             setStatus({ state: 'ready', error: '', count: doc.numPages })
           } catch (problem) {
@@ -710,6 +710,19 @@ window.__ModuleLoader__.load({
           key: page,
           style: { position: 'relative', margin: '0 auto', maxWidth: 820, background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
           onPointerUp: regionMode ? undefined : onTextSelect(page),
+          onClick: (event) => {
+            const host = event.currentTarget
+            if (!host) return
+            const bounds = host.getBoundingClientRect()
+            const x = (event.clientX - bounds.left) / bounds.width
+            const y = (event.clientY - bounds.top) / bounds.height
+            const hit = props.annotations.find(annotation => annotation.kind === 'region'
+              && annotation.status !== 'archived'
+              && Number(annotation.page) === page
+              && x >= annotation.rect.x && x <= annotation.rect.x + annotation.rect.w
+              && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
+            if (hit !== undefined) props.onOpen?.(hit)
+          },
         },
         h('canvas', { 'data-pdf-canvas': String(page), style: { display: 'block', width: '100%' } }),
         h('div', {
@@ -749,7 +762,7 @@ window.__ModuleLoader__.load({
           })
           : null,
         draft && draft.page === page && !draft.dragging
-          ? h('div', { style: { position: 'absolute', left: 8, right: 8, bottom: 8, display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8, background: 'rgba(24,24,27,0.94)', color: '#fff' } },
+          ? h('div', { style: { position: 'absolute', left: 8, right: 8, bottom: 8, display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8, background: C.panel, color: C.text, border: '1px solid ' + C.border, boxShadow: '0 4px 16px rgba(0,0,0,0.28)' } },
             String(draft.quote ?? '') === ''
               ? null
               : h('div', { style: { fontSize: 12, opacity: 0.85 } }, `引用：${String(draft.quote).slice(0, 160)}`),
@@ -758,8 +771,9 @@ window.__ModuleLoader__.load({
               value: draft.note ?? '',
               rows: 2,
               placeholder: '写一句意见；这块区域会连图一起交给 agent',
-              style: { width: '100%', borderRadius: 6, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.06)', color: '#fff', padding: 6, fontSize: 13 },
+              style: { width: '100%', resize: 'vertical', borderRadius: 6, border: '1px solid ' + C.border, background: 'transparent', color: C.text, padding: 6, fontSize: 13 },
               onChange: (event) => setDraft((current) => (current ? { ...current, note: event.target.value } : current)),
+              onKeyDown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save() } },
             }),
             h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
               h('button', { type: 'button', style: buttonStyle, onClick: () => setDraft(null) }, '取消'),
@@ -966,14 +980,14 @@ window.__ModuleLoader__.load({
           : null),
         draft && draft.page === page && !draft.dragging
           ? h('div', {
-            style: { position: 'absolute', left: 8, right: 8, bottom: 8, background: 'rgba(24,24,27,0.94)', color: '#fff', borderRadius: 8, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 },
+            style: { position: 'absolute', left: 8, right: 8, bottom: 8, display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8, background: C.panel, color: C.text, border: '1px solid ' + C.border, boxShadow: '0 4px 16px rgba(0,0,0,0.28)' },
           },
           h('textarea', {
             value: draft.note ?? '',
             placeholder: '写一句意见；这块区域的图会一并交给 agent，它自己看',
             rows: 2,
-            style: { width: '100%', resize: 'vertical', borderRadius: 6, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.06)', color: '#fff', padding: 6, fontSize: 13 },
-            onChange: (event) => setDraft((current) => (current ? { ...current, note: event.target.value } : current)),
+            style: { width: '100%', resize: 'vertical', borderRadius: 6, border: '1px solid ' + C.border, background: 'transparent', color: C.text, padding: 6, fontSize: 13 },
+            onKeyDown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save() } },
           }),
           h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
             h('button', { type: 'button', style: buttonStyle, onClick: () => setDraft(null) }, '取消'),
@@ -1442,28 +1456,14 @@ window.__ModuleLoader__.load({
 
       // Office and PDF files keep their own page renderer; the text path above
       // stays untouched for Markdown and plain text.
-      const officeToolbar = isOffice
-        ? h('div', { key: 'office-mode', style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, padding: '0 0 8px' } },
-          h('button', { type: 'button', style: buttonStyle, onClick: () => setOfficeMode('page') },
-            officeMode === 'page' ? '● 页面' : '○ 页面'),
-          h('button', { type: 'button', style: buttonStyle, onClick: () => setOfficeMode('text') },
-            officeMode === 'text' ? '● 文字' : '○ 文字'),
-          h('span', { style: { opacity: 0.6 } },
-            officeMode === 'text' ? '选中文字即可批注' : '在页面上拖框，或切到文字模式选字'))
-        : null
+      // Office documents are converted to PDF on the host and rendered by
+      // pdf.js, so one view supports both word selection and region framing —
+      // the split between a page image and a text mode is gone.
+      const officePdfUrl = isOffice ? `${apiBase()}/doc-annotation/pdf?path=${encodeURIComponent(path)}` : undefined
 
-      const officeBody = officeMode === 'text'
-        ? (extracted.status === 'ready'
-          ? renderDocument(extracted.text, annotations.filter(annotation => annotation.kind !== 'region' && (annotation.status !== 'archived' || annotation.id === props.focusId)), openPanel)
-          : h('div', { key: 'extract', style: { fontSize: 12, opacity: 0.75, lineHeight: 1.8 } },
-            extracted.status === 'failed' ? `文字提取失败：${extracted.error}` : '正在提取文字…'))
-        : h(PageView, { path, renderer: 'office', annotations, onOpen: openPanel })
-
-      const body = isOffice
-        ? officeBody
-        : isPdf
-          ? h(PdfPane, { path, annotations, onOpen: openPanel })
-          : textBody
+      const body = (isOffice || isPdf)
+        ? h(PdfPane, { path, pdfUrl: officePdfUrl, annotations, onOpen: openPanel })
+        : textBody
       return h('div', {
         style: Object.assign({ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }, rootStyle()),
       },
@@ -1478,8 +1478,7 @@ window.__ModuleLoader__.load({
       },
       iconButton('switch-file', T.switchFile, () => props.onClear?.()),
       iconButton('annotations', `${T.tab} (${annotations.length})`, () => props.onOpenAnnotations?.(), String(annotations.length))),
-      officeToolbar,
-      h('div', { key: 'doc', style: { maxWidth: officeMode === 'page' ? 900 : 760, margin: '0 auto' } }, body)),
+      h('div', { key: 'doc', style: { maxWidth: 900, margin: '0 auto' } }, body)),
       panelNode,
       popoverNode)
     }
@@ -2049,6 +2048,8 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
+
 
 
 
