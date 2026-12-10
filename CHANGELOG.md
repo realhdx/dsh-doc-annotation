@@ -1,3 +1,8 @@
+## 0.2.9 (2026-12-11)
+
+- **修复批注视图里无法用鼠标选中文本**：选区偏移改为按文本节点登记的 WeakMap 逐字映射，DOM 不再逐字拆成 `<span>`；高亮 effect 的依赖改为稳定签名，避免每次渲染重建 `innerHTML` 把选区清掉。
+- 顺带修掉 0.2.8 中 `WeakMap.keys()` 不存在导致批注视图整块空白的问题。
+- 真实鼠标验证：在稿件标题上拖选「以溃灭事」→ 浮条出现「引用/批注」→ 保存后批注 `data-s=2 data-e=6`（与源码偏移一致）→ 点击高亮打开面板 → 删除后高亮消失。
 ## 0.2.8 (2026-12-11)
 
 - **批注视图的 Markdown 改用真正的渲染引擎**：`markdown-it`（HTML 透传）+ 随包 KaTeX，与内置预览同款。公式（含 `\big`/`\quad`/`\tag`/`\dot`）、图片（`![alt](相对路径)` 经 `/doc-annotation/raw`）、内联 HTML（`<sup>`/`<mark>`）、表格、代码块、脚注式上标都按原文渲染。
@@ -114,6 +119,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 
