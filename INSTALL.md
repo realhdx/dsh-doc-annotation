@@ -2,87 +2,65 @@
 
 **简体中文** · [English](INSTALL.en.md)
 
-两种路径，任选其一；安装完成后都要重启 DeepSeek Harness（DSH）。
+两条路，任选其一，**装完都要重启 DeepSeek Harness（DSH）**。
 
----
+## 一、自己装
 
-## 一、自己安装
+**1. 取包并核验**
 
-### 1. 取包
-
-从 [Releases](https://github.com/realhdx/dsh-doc-annotation/releases) 下载 `dsh-doc-annotation-0.1.0.zip` 与同名 `.sha256`，先核验：
+从 [Releases](https://github.com/realhdx/dsh-doc-annotation/releases) 下载 `dsh-doc-annotation-0.1.1.zip` 与同名 `.sha256`：
 
 ```powershell
-Get-FileHash .\dsh-doc-annotation-0.1.0.zip -Algorithm SHA256
-# 与 .sha256 文件里的值逐字符比对
+Get-FileHash .\dsh-doc-annotation-0.1.1.zip -Algorithm SHA256   # 与 .sha256 逐字符比对
 ```
 
-解压到稳定位置（不要放在临时目录），例如：
+**2. 解压到稳定位置**
 
 ```powershell
-$dst = Join-Path $env:USERPROFILE '.dsh\plugins\dsh-doc-annotation'
-New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
-Expand-Archive .\dsh-doc-annotation-0.1.0.zip -DestinationPath (Split-Path $dst) -Force
-# 解压后应存在 $dst\package.json，且 name 为 dsh-doc-annotation
+$parent = Join-Path $env:USERPROFILE '.dsh\plugins'
+New-Item -ItemType Directory -Force $parent | Out-Null
+Expand-Archive .\dsh-doc-annotation-0.1.1.zip -DestinationPath $parent -Force
+Test-Path (Join-Path $parent 'dsh-doc-annotation\package.json')      # True
 ```
 
-### 2. 接进 profile
+**3. 接进 profile**
 
-设 `<profile>` 为要装的 profile 目录，例如 `%USERPROFILE%\.dsh\profiles\desktop`。
-
-**先备份** `package.json`，然后用编辑器（注意保存为 **UTF-8 无 BOM**）改成：
+设 `<profile>` 为 `%USERPROFILE%\.dsh\profiles\<name>`，先备份其 `package.json`，再改成：
 
 ```json
 {
-  "dependencies": {
-    "dsh-doc-annotation": "link:C:/Users/<you>/.dsh/plugins/dsh-doc-annotation"
-  },
-  "dsh": {
-    "profile": {
-      "bundles": [ "...原有 bundles...", "dsh-doc-annotation" ]
-    }
-  }
+  "dependencies": { "dsh-doc-annotation": "link:C:/Users/<you>/.dsh/plugins/dsh-doc-annotation" },
+  "dsh": { "profile": { "bundles": [ "...原有 bundles...", "dsh-doc-annotation" ] } }
 }
 ```
 
-> 关键点：`link:` 后面用**正斜杠**；`bundles` 里加的 id 必须与 `package.json` 的 `name` 一致。
-> **不要用 PowerShell 5.1 的 `Set-Content -Encoding utf8`**——它会写入 BOM，DSH 启动会报 `Unexpected token ''`。需要改文件时用 `[System.IO.File]::WriteAllText($p, $text, (New-Object System.Text.UTF8Encoding($false)))`。
+`link:` 用正斜杠；bundles 里的 id 与 `package.json` 的 `name` 一致。
+**不要用 PowerShell 5.1 的 `Set-Content -Encoding utf8`** 写这个文件，它会加 BOM，DSH 启动会报 `Unexpected token ''`。需要改时用：
 
-### 3. 让 profile 能解析到它
+```powershell
+[System.IO.File]::WriteAllText($p, $text, (New-Object System.Text.UTF8Encoding($false)))
+```
+
+**4. 建链接**
 
 ```cmd
 mkdir "%USERPROFILE%\.dsh\profiles\desktop\node_modules" 2>nul
 mklink /J "%USERPROFILE%\.dsh\profiles\desktop\node_modules\dsh-doc-annotation" "%USERPROFILE%\.dsh\plugins\dsh-doc-annotation"
 ```
 
-（如果你的 DSH 会为 profile 跑 `pnpm install`，它会依据 `link:` 依赖自动重建这个链接，等价。）
+profile 若会跑 `pnpm install`，它会依据 `link:` 依赖自动重建这个链接，等价。
 
-### 4. 重启 DSH
+**5. 重启并核验**
 
-关掉 DeepSeek Harness 再启动。打开任一 Markdown 预览，工具栏右侧应出现批注图标。
-
-### 5. 核验
 ```powershell
-# 端口从应用 URL 或启动输出里取，形如 http://127.0.0.1:<port>
-Invoke-WebRequest 'http://127.0.0.1:<port>/doc-annotation/all' -UseBasicParsing
-# 期望 200，body 含 {"version":1,"files":{...},"settings":{"attachMode":"context",...}}
-
-node <插件目录>\tools\parse-smoke.mjs      # 期望 parse-smoke: PASS
+# 端口取应用 URL 里的值
+Invoke-WebRequest 'http://127.0.0.1:<port>/doc-annotation/all' -UseBasicParsing   # 200，含 settings
+node <插件目录>\tools\parse-smoke.mjs                                            # parse-smoke: PASS
 ```
 
-界面上：输入框上方出现「批注视图」按钮 → 点开进入批注视图 → 选中文字出现「引用 / 批注」→ agent 侧能看到 `annotations` 工具。
+界面：输入框上方出现**文稿 + 笔**图标，点开即批注视图；选中文字弹出「引用 / 批注」；agent 侧可见 `annotations` 工具。
 
-### 进入批注视图
-
-安装并重启后，**输入框上方有一个常驻的批注图标**（文稿 + 笔，靠近送达回执）。点它打开批注视图页签；页签内可用「换文件」输入或选择要批注的文档。
-
-其它入口：会话中已有批注时，dock 会自动打开该页签；标签条的「+」→「开始」页在有 guide 提供方的 profile 里也会列出「批注视图」。
-
----
-
-## 二、交给 AI 安装
-
-把下面这段发给能操作目标电脑的 agent：
+## 二、交给 AI
 
 ```text
 请从 https://github.com/realhdx/dsh-doc-annotation/releases 下载最新的 dsh-doc-annotation 发行包，
@@ -90,29 +68,15 @@ node <插件目录>\tools\parse-smoke.mjs      # 期望 parse-smoke: PASS
 用 HTTP 路由和界面两项核验，把结果告诉我。
 ```
 
-它会按 [docs/AI-DEPLOY.md](docs/AI-DEPLOY.md) 执行：核验 ZIP 哈希 → 解压到稳定路径 → 改 profile（UTF-8 无 BOM）→ 建 junction → 重启 → 用 HTTP 与界面两项自证。
-
----
-
 ## 卸载
 
-1. 从 `dependencies` 与 `dsh.profile.bundles` 里删掉 `dsh-doc-annotation`；
-2. 删除 `<profile>\node_modules\dsh-doc-annotation`（那是 junction，不会删到源目录）；
-3. 可选：删除 `<profile>\storage\doc-annotation`（会一起删掉批注数据）；
-4. 重启 DSH。
+从 `dependencies` 与 `dsh.profile.bundles` 删掉 `dsh-doc-annotation`，删除 `<profile>\node_modules\dsh-doc-annotation`（junction，不会删到源目录），可选删 `<profile>\storage\doc-annotation`（会丢批注），重启 DSH。
 
 ## 排查
 
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| DSH 启动失败，报 `Unexpected token ''` | profile 的 `package.json` 带 BOM | 用 UTF-8 无 BOM 重写该文件 |
-| 工具栏没有批注图标 | 客户端模块没加载 | 确认 `bundles` 里有 `dsh-doc-annotation`，重启 DSH |
-| `GET /doc-annotation/all` 404 | host 模块没加载 | 重装 bundle，重启 |
-| 列表有批注但正文没高亮 | 文件被改过（锚点偏移）或你在内置预览里 | 打开批注视图；改过的文件需要重新批注 |
-| 改了代码界面没变 | 客户端代码只在启动时加载 | 重启 DSH |
-
-
-
-
-
-
+| 现象 | 处理 |
+| --- | --- |
+| 启动报 `Unexpected token ''` | profile 的 `package.json` 带 BOM，按上面第 3 步重写 |
+| 没有批注图标 | 确认 bundles 里有 `dsh-doc-annotation`，重启 DSH |
+| `GET /doc-annotation/all` 404 | host 模块没加载，重装后重启 |
+| 列表有批注但正文不高亮 | 文件被改过（锚点偏移），或你在内置预览里；打开批注视图 |
