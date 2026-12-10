@@ -2,15 +2,11 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-Reviewing on paper happened in the margin: one pen, one "think about this again", and the note lived exactly where the problem was.
+In the AI era the bottleneck is no longer output: an agent can produce ten drafts overnight. **The bottleneck is saying exactly where to change something and what to change it to** — describing "that sentence in the third paragraph", pasting the fragment, explaining the context again, confirming back and forth, until the draft is fixed but the reasoning has dissolved into the chat log.
 
-Then drafts moved into computers, and comments moved into Word and PDF. The note and the text drifted apart — a sidebar bubble, a separate copy, a copy back, and somewhere in that round trip the versions quietly diverged.
+Paper solved this long ago: the margin note. The comment sits beside the text, the position itself carries the context, and who said what where is obvious at a glance.
 
-Then the writing side stopped being only human. An agent can produce ten drafts a night, so the bottleneck moved from *writing* to *saying precisely what should change*: describe "that sentence in the third paragraph", or paste the whole section and explain the context again. **The form keeps changing; the need does not — a note has to sit next to the text, and it has to be received intact.**
-
-An agent can rewrite a paragraph ten times over. Why does "change this sentence" still rely on copy-paste and "the third paragraph"?
-
-dsh-doc-annotation puts the margin back: open the Markdown draft in the DSH right sidebar, select the sentence you mean, and comment on it. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves, and anything can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
+dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DSH right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
 It is a DSH plugin bundle (a host module and a client module), version `0.1.0`.
 
