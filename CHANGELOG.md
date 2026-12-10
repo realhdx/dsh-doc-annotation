@@ -2,6 +2,9 @@
 
 - **删除未发送的批注时，会话输入框里的蓝色引用块会一起移除**：删除批注与移除 `## User Comment · <id>` 这一段在同一个动作里完成，清理 `insertedBlocks` 记忆，输入框剩下的文字原样保留（实测：保存后输入框有引用块 → 删除批注 → 输入框为空、批注存储为 0）。
 - 批注列表里删除（第二个入口）同样会清理引用块。
+- **选区更稳**：`mouseup` 直接触发一次选区处理（不再只依赖 selectionchange），行内/公式附近选区不再偶尔没有浮条。
+- **跨公式边界选区**：边界落在公式里时吸附到该公式的源码范围，选中「公式里的 K_k,」这类片段保存后范围正确。
+- 全量回归：15 项主流程 + 同一段两处批注、点高亮查看/关闭、列表行删除、公式单字（K/=/下标 2）全部通过。
 ## 0.2.14 (2026-12-11)
 
 - **批注面板加高**：填写框最小高度 76px（实测 94px，约三行），面板最大高度 52%，不再是“只剩一行字高”。
@@ -152,6 +155,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

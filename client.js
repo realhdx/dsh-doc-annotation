@@ -2771,8 +2771,12 @@ window.__ModuleLoader__.load({
           }
         }
         if (startMath === null && endMath === null && (start === null || end === null)) return
-        let from = start === null && startMath ? Number(startMath.getAttribute('data-ms')) : start
-        let to = end === null && endMath ? Number(endMath.getAttribute('data-me')) : end
+        // A boundary inside a formula snaps to that formula's range, so a
+        // selection that starts or ends in a formula keeps a real range.
+        let from = start
+        let to = end
+        if (startMath !== null) from = Number(startMath.getAttribute('data-ms'))
+        if (endMath !== null) to = Number(endMath.getAttribute('data-me'))
         if (from === null || to === null) return
         // A drifted mapping must never produce a wrong range: when the computed
         // length disagrees with the selected text, locate the quote in the source.
@@ -2819,6 +2823,14 @@ window.__ModuleLoader__.load({
           y,
         })
       }, [source])
+
+      useEffect(() => {
+        const root = rootRef.current
+        if (!root) return undefined
+        const handler = () => { setTimeout(onSelect, 0) }
+        root.addEventListener('mouseup', handler)
+        return () => root.removeEventListener('mouseup', handler)
+      }, [onSelect])
 
       useEffect(() => {
         const dismiss = (event) => {
