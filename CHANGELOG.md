@@ -2,6 +2,15 @@
 
 All notable changes to this project. The format follows Keep a Changelog; versions follow SemVer.
 
+
+## [0.1.1] — 2026-12-10
+
+### Fixed
+
+- **Entry point.** No document-toolbar seat is dispatched for extensions in this DSH build, so a fresh install had no way into the annotated view. The composer dock now always carries a 「批注视图」 button that opens it; the button sits beside the delivery receipt when one exists.
+- **Client factory id.** The module registered itself as `@local/dsh-doc-annotation-v2` while the package is `dsh-doc-annotation`; the mismatch made DSH register the same client twice and crash the renderer (`duplicate factory registration`).
+- The annotated tab type no longer declares a guide entry; a resource type claiming file patterns should not also claim a guide box.
+
 ## [0.1.0] — 2026-12-10
 
 First public release.
@@ -28,3 +37,4 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+

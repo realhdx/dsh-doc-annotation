@@ -55,7 +55,7 @@ Invoke-WebRequest 'http://127.0.0.1:<port>/doc-annotation/all' -UseBasicParsing 
 node <plugin>\tools\parse-smoke.mjs                                              # parse-smoke: PASS
 ```
 
-In the UI: a comment icon in the Markdown preview toolbar → annotated view → selecting text shows the quote/comment popover → the agent sees the `annotations` tool.
+In the UI: a 「批注视图」 button sits permanently above the composer → it opens the annotated view → selecting text shows the quote/comment popover → the agent sees the `annotations` tool.
 
 ---
 
@@ -89,3 +89,4 @@ It follows [docs/AI-DEPLOY.md](docs/AI-DEPLOY.md): verify the ZIP hash, unpack, 
 | `GET /doc-annotation/all` returns 404 | host module not loaded | reinstall the bundle, restart |
 | Annotations listed but no highlight | the file changed (anchors moved) or you are in the built-in preview | open the annotated view; re-annotate edited text |
 | Code changes have no effect | client code loads at start-up only | restart DSH |
+

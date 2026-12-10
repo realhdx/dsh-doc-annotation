@@ -1141,17 +1141,30 @@ window.__ModuleLoader__.load({
       useEffect(() => { if (pending.length > 0) setHidden(false) }, [pending.length])
 
       if (pending.length === 0 || hidden) {
-        // No pending annotation, but say when the last batch went out: in
-        // context mode there is no chat bubble, so this is the only receipt.
+        // No pending annotation: keep a permanent entry to the annotated view,
+        // plus the receipt of the last delivery when there is one. No document
+        // toolbar seat is dispatched for extensions in this build, so this is
+        // the entry a fresh install can actually find.
         const delivery = store.lastDelivery
-        if (!delivery || typeof delivery.at !== 'string') return null
-        const at = delivery.at.slice(11, 16)
+        const receipt = delivery && typeof delivery.at === 'string'
+          ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
+          : ''
         return h('div', {
           style: Object.assign({
-            display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px', margin: '0 0 4px',
-            fontSize: 11, borderRadius: 6, opacity: 0.7, color: C.text,
+            display: 'flex', alignItems: 'center', gap: 10, padding: '4px 10px', margin: '0 0 4px',
+            fontSize: 11, borderRadius: 6, color: C.text,
           }, rootStyle()),
-        }, `上一条消息已附带 ${delivery.count} 条批注 · ${at}`)
+        },
+        receipt !== ''
+          ? h('span', { key: 'receipt', style: { flex: 1, opacity: 0.7 } }, receipt)
+          : h('span', { key: 'spacer', style: { flex: 1 } }),
+        h('button', {
+          key: 'open',
+          type: 'button',
+          style: Object.assign({}, buttonStyle, { fontSize: 11, padding: '2px 8px' }),
+          title: '打开批注视图',
+          onClick: () => props.onOpenAnnotated?.(),
+        }, T.annotatedView))
       }
       return h('div', {
         style: Object.assign({
@@ -1340,10 +1353,8 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: ANNOTATED_ID,
           kind: 'annotated',
-          // Claim markdown/text addresses so opening such a file lands in the
-          // annotated view: without this the type has no reachable entry point.
-          patterns: ['*.md', '*.markdown', '*.txt'],
-          title: T.annotatedView,
+          title: () => T.annotatedView,
+          guide: [{ id: 'annotated', title: () => T.annotatedView }],
         }), 'doc-annotation: annotated tab type')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
@@ -1410,6 +1421,12 @@ window.__ModuleLoader__.load({
             openView(address)
             try { ctx.sidebarRight.openTab('annotated') } catch { /* sidebar not mounted */ }
           },
+          // The always-available entry: no document toolbar seat is dispatched
+          // for extensions in this build, so the composer dock carries it.
+          onOpenAnnotated: () => {
+            if (lastDocumentAddress !== '') openView(lastDocumentAddress)
+            try { ctx.sidebarRight.openTab('annotated') } catch { /* sidebar not mounted */ }
+          },
         })))), 'doc-annotation: composer dock')
 
         void refresh().then(() => {
@@ -1424,6 +1441,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
 
 

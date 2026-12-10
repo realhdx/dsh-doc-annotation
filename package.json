@@ -1,6 +1,6 @@
 {
   "name": "dsh-doc-annotation",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Document annotations for the DeepSeek Harness right sidebar: quote a selection, leave inline comments, and hand them to the agent as context for its next turn.",
   "license": "MIT",
