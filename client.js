@@ -138,16 +138,6 @@ window.__ModuleLoader__.load({
       },
     }
 
-    function reportHost(...parts) {
-      try {
-        void fetch(`${apiBase()}/doc-annotation/log`, {
-          method: 'POST',
-          credentials: 'omit',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ message: parts.join(' ') }),
-        })
-      } catch { /* logging is best effort */ }
-    }
 
     function emit(path) {
       for (const fn of store.listenersFor(path)) fn()
@@ -523,7 +513,6 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const viewer = useRef(null)
       const boxes = props.annotations.filter(annotation => annotation.kind === 'region' && annotation.status !== 'archived')
-      const [selRects, setSelRects] = useState([])
       const dragRef = useRef(null)
       const ignoreClick = useRef(false)
 
@@ -562,8 +551,11 @@ window.__ModuleLoader__.load({
             if (!needsCanvas && !needsLayer) continue
             try {
               const page = await doc.getPage(pageNumber)
-              const viewport = page.getViewport({ scale: 1.4 })
+              const dpr = window.devicePixelRatio || 1
+              const viewport = page.getViewport({ scale: 1.4 * dpr })
               if (needsCanvas) {
+              // Render at device pixels: a 1.4x bitmap stretched to CSS width
+              // looks blurry on high-DPI displays.
                 canvas.width = Math.floor(viewport.width)
                 canvas.height = Math.floor(viewport.height)
                 canvas.style.width = '100%'
@@ -576,8 +568,14 @@ window.__ModuleLoader__.load({
               }
               const content = await page.getTextContent()
               layer.innerHTML = ''
-              layer.style.width = `${100}%`
-              layer.style.height = '100%'
+              // The spans are laid out in viewport pixels while the canvas is
+              // displayed at CSS width: scale the whole layer to match, or the
+              // text sits somewhere else and nothing can be selected.
+              const cssScale = canvas.clientWidth > 0 ? canvas.clientWidth / viewport.width : 1
+              layer.style.width = viewport.width + 'px'
+              layer.style.height = viewport.height + 'px'
+              layer.style.transformOrigin = '0 0'
+              layer.style.transform = 'scale(' + cssScale + ')'
               for (const item of content.items) {
                 if (typeof item.str !== 'string' || item.str === '') continue
                 const transform = pdfjsTransform(viewport, item.transform)
@@ -600,7 +598,6 @@ window.__ModuleLoader__.load({
                 span.style.transformOrigin = '0 0'
                 layer.appendChild(span)
               }
-              reportHost('pdf layer page', pageNumber, 'spans', layer.childElementCount)
             } catch { /* one page failing should not break the rest */ }
           }
         })()
@@ -616,12 +613,11 @@ window.__ModuleLoader__.load({
         const originX = (event.clientX - bounds.left) / bounds.width
         const originY = (event.clientY - bounds.top) / bounds.height
         props.onClose?.()
-        // A stale text selection would hijack a blank-area drag: clear it
-        // unless the pointer started on a text span.
-        const startedOnText = event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pdf-text] span') !== null
+        // Use the element under the cursor: over a text span the browser starts
+        // selecting words, anywhere else the gesture is a region frame.
+        const under = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(event.clientX, event.clientY) : null
+        const startedOnText = under !== null && typeof under.closest === 'function' && under.closest('[data-pdf-text] span') !== null
         if (!startedOnText) { const s = window.getSelection(); if (s && s.removeAllRanges) s.removeAllRanges() }
-        reportHost('pointerdown page', page, 'x', originX.toFixed(3), 'y', originY.toFixed(3))
-        setSelRects([])
         dragRef.current = { ox: originX, oy: originY }
         setDraft({ page, x: originX, y: originY, w: 0, h: 0, originX, originY, dragging: true, quote: '' })
         host.setPointerCapture?.(event.pointerId)
@@ -669,9 +665,10 @@ window.__ModuleLoader__.load({
             }
           }
         }
-        reportHost('pointerup page', page, 'quote_len', quote.length, 'w', geometry ? geometry.w.toFixed(3) : 'n/a', 'h', geometry ? geometry.h.toFixed(3) : 'n/a')
-        const bigDrag = geometry !== null && (geometry.w > 0.03 || geometry.h > 0.02)
-        if (quote !== '' && !bigDrag) {
+        // A selection means a text annotation; size never overrides it.
+        if (quote !== '') {
+          // The click that follows this pointerup must not wipe the draft.
+          ignoreClick.current = true
           onTextSelect(page)(event)
           return
         }
@@ -701,13 +698,14 @@ window.__ModuleLoader__.load({
 
       const onTextSelect = (page) => (event) => {
         const selection = window.getSelection()
-        if (!selection || selection.isCollapsed) return
         const host = event.currentTarget
-        if (!host || !host.contains(selection.anchorNode) || !host.contains(selection.focusNode)) return
+        // The selection only has to start inside the page: a drag that ends a
+        // few pixels outside still describes words on this page.
+        if (!host || !host.contains(selection.anchorNode)) return
         const quote = String(selection).trim()
-        reportHost('textselect anchor', (selection.anchorNode && selection.anchorNode.nodeName), 'quote', quote.slice(0, 20))
         if (quote === '') return
-        props.onClose?.()
+        // Do not touch the parent panel here: a parent setState remounts this
+        // component and the draft we are about to create would be lost.
         const range = selection.getRangeAt(0)
         const bounds = host.getBoundingClientRect()
         // Draw the highlight ourselves: the native ::selection over a
@@ -722,7 +720,6 @@ window.__ModuleLoader__.load({
             h: client.height / bounds.height,
           })
         }
-        setSelRects(rects.map(rect => ({ ...rect, page })))
         const box = range.getBoundingClientRect()
         setDraft({
           page,
@@ -738,7 +735,6 @@ window.__ModuleLoader__.load({
 
       const save = async () => {
         if (!draft || draft.dragging) return
-        reportHost('save called', 'draft', draft ? 'yes' : 'no', 'dragging', draft && draft.dragging ? 'yes' : 'no', 'note_len', String((draft && draft.note) ?? '').length)
         const note = String(draft.note ?? '').trim()
         if (note === '' && String(draft.quote ?? '') === '') {
           setError('写一句意见再保存；位置已经记录，agent 会自己看这块区域。')
@@ -777,7 +773,7 @@ window.__ModuleLoader__.load({
             void fetch(`${apiBase()}/doc-annotation/log`, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: `pdf save rejected: ${String(result.error)} payload=${JSON.stringify(annotation)}` }) }).catch(() => {})
           }
           if (result?.error) setError(String(result.error))
-          else { setDraft(null); setSelRects([]); await refresh() }
+          else { setDraft(null); await refresh() }
         } catch (problem) {
           setError(String(problem?.message ?? problem))
         } finally {
@@ -790,7 +786,8 @@ window.__ModuleLoader__.load({
           `PDF 渲染失败：${status.error}`)
       }
 
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, height: '100%', minHeight: 0 } },
+        h('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 12 } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, opacity: 0.7 } },
           '选中文字即可批注；在空白处拖动可直接框选'),
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
@@ -822,7 +819,6 @@ window.__ModuleLoader__.load({
             // Nothing hit: drop the draft and the open panel so the
             // next annotation starts from a clean slate.
             setDraft(null)
-            setSelRects([])
             props.onClose?.()
           },
         },
@@ -832,19 +828,6 @@ window.__ModuleLoader__.load({
           style: { position: 'absolute', inset: 0, overflow: 'hidden', lineHeight: 1, opacity: 0.9 },
         }),
 
-        selRects.filter(rect => rect.page === page).map((rect, index) => h('div', {
-          key: `sel-${page}-${index}`,
-          style: {
-            position: 'absolute',
-            left: `${rect.x * 100}%`,
-            top: `${rect.y * 100}%`,
-            width: `${rect.w * 100}%`,
-            height: `${rect.h * 100}%`,
-            background: 'rgba(64,120,255,0.38)',
-            pointerEvents: 'none',
-            borderRadius: 2,
-          },
-        })),
         boxes.filter(annotation => Number(annotation.page) === page).map(annotation => h('div', {
           key: annotation.id,
           title: annotation.note || annotation.quote || '(无备注)',
@@ -879,11 +862,12 @@ window.__ModuleLoader__.load({
         status.count > 0
           ? h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.6 } }, `共 ${status.count} 页`)
           : null,
+        ),
         draft && !draft.dragging
           ? h('div', {
             'data-annotation-bubble': '1',
             style: {
-              position: 'sticky', bottom: 0, display: 'flex', flexDirection: 'column', gap: 6,
+              position: 'relative', display: 'flex', flexDirection: 'column', gap: 6,
               padding: 8, borderRadius: 8, background: C.panel, color: C.text,
               border: '1px solid ' + C.border, boxShadow: '0 4px 16px rgba(0,0,0,0.28)',
             },
@@ -2183,6 +2167,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
 
 

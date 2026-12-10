@@ -1,5 +1,6 @@
 ## 0.2.0 (in progress)
 
+- 交互收口：页面区与批注输入区分离（输入框固定尾部、自动聚焦、回车保存）；选字与框选统一判定；修掉 pointerup 后 click 清草稿、sticky 布局错位、文本层与画面缩放不一致、canvas 未按 dpr 渲染四个缺陷。
 - 统一交互：页面内选字/拖框无需切换模式；输入框固定在面板底部（sticky）、自动聚焦、回车保存；批注随消息末尾提交而非单独成条；修复存储层丢弃 `meta` 导致投递记录为空。
 - 统一视图：Office 文档由 Host 转成 PDF（`/doc-annotation/pdf`，带缓存）后交给 pdf.js，一个页面里既能选字也能框选；气泡改用主题色、支持回车保存；点击已有框打开批注面板。
 - Word 文字模式（M3）：`GET /doc-annotation/text` 提取 DOCX/ODT/其余 Office 文本（自带 ZIP 解析，无第三方依赖）；`● 页面 / ○ 文字` 切换，选字批注复用文本锚点（实测 `quote` 为中文原文）。
@@ -53,6 +54,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

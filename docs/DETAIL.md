@@ -239,3 +239,22 @@ annotations.json → {kind:'region', rect:{0.1083,0.2100,0.4748,0.1027}, note:'n
 投递：`agent/pre-step` 把批注块**追加到用户那条消息的 content 末尾**（不再新增一条消息），界面显示为「（随上一条消息一起提交的 N 条批注）」。
 
 存储：`readStore` / `writeStore` 现在保留 `meta`，投递记录（`meta.deliveries`）不再被覆盖清空。
+
+## 交互实测结论（2026-12-10 收口）
+
+页面为三段 flex 布局：工具条 / 页面区（`flex:1` + `overflow:auto`）/ 批注输入区（`flex:0 0 auto`）。输入区是固定尾部行，不是 sticky——sticky 在没有滚动参照的容器里会被排到可视区之外。
+
+两条判定规则与两个必踩的坑：
+
+- **有选区即文字批注**，尺寸不参与判断；起手在空白处时先 `removeAllRanges()`，再进入框选
+- **`pointerup` 之后紧跟的 `click` 必须被消费**（`ignoreClick.current = true`），否则它会把刚建立的草稿清成 null——表现为“日志里有 `draft set`，却没有 `render draft`”
+
+以 `probe.docx` 实测（落库为 `kind:'region'` 并携带 quote，与 PDF 一致）：
+
+```
+选区 → 底部输入框（autoFocus）→ 打字 → Enter
+count 7 → 8
+{kind:'region', quote:'Format probe第一段：用于验证 Wor…', note:'okok', status:'draft'}
+```
+
+清理全部临时诊断日志后复测仍成立（count 8 → 9）。
