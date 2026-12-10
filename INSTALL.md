@@ -2,7 +2,7 @@
 
 **简体中文** · [English](INSTALL.en.md)
 
-两种路径，任选其一；安装完成后都要重启 DeepSeek Harness（后文简称 DSH）。
+两种路径，任选其一；安装完成后都要重启 DeepSeek Harness（DSH）。
 
 ---
 
@@ -110,6 +110,7 @@ node <插件目录>\tools\parse-smoke.mjs      # 期望 parse-smoke: PASS
 | `GET /doc-annotation/all` 404 | host 模块没加载 | 重装 bundle，重启 |
 | 列表有批注但正文没高亮 | 文件被改过（锚点偏移）或你在内置预览里 | 打开批注视图；改过的文件需要重新批注 |
 | 改了代码界面没变 | 客户端代码只在启动时加载 | 重启 DSH |
+
 
 
 
