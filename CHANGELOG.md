@@ -1,3 +1,8 @@
+## 0.2.6 (2026-12-11)
+
+- **Markdown 交回原生预览渲染**：插件不再声明接管 `md/markdown/txt/log/csv/tsv`，公式（原生 KaTeX）、图片、内联 HTML 与内置预览完全一致；批注视图仍可从文件头的按钮一键进入。
+- 插件只对内置预览无法呈现为可批注页面的格式生效：`pdf/doc/docx/odt/rtf/pptx/xlsx/png/jpg/jpeg/gif/webp/bmp`。
+- 声明：插件对稿件**只读**——只读取文本用于渲染，从不写回；批注保存在独立存储 `storage/doc-annotation/annotations.json`。
 ## 0.2.5 (2026-12-11)
 
 - 修复窄面板下文档不换行、内容被右侧裁掉：文档区 `width:100% / minWidth:0 / boxSizing:border-box`，段落 `overflowWrap:anywhere`。
@@ -95,6 +100,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

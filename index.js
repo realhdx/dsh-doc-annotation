@@ -1568,6 +1568,42 @@ export function apply(ctx, config) {
     }), `doc-annotation: GET /doc-annotation/vendor/${asset}`)
   }
 
+  // KaTeX ships with the plugin so Markdown formulas render exactly like the
+  // built-in preview instead of a home-grown MathML approximation.
+  {
+    const katexRoot = join(dirname(fileURLToPath(import.meta.url)), 'vendor', 'katex')
+    const katexTypes = {
+      '.js': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.woff2': 'font/woff2',
+      '.woff': 'font/woff',
+      '.ttf': 'font/ttf',
+    }
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'prefix',
+      path: '/doc-annotation/vendor/katex',
+      handler: async (req, res) => {
+        if (req.method === 'OPTIONS') { sendPreflight(res); return }
+        try {
+          const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+          const suffix = decodeURIComponent(url.pathname.replace(/^\/doc-annotation\/vendor\/katex\/?/, ''))
+          const target = join(katexRoot, suffix === '' ? 'katex.min.js' : suffix)
+          if (!target.startsWith(katexRoot)) { sendJson(res, 403, { error: 'forbidden' }); return }
+          const bytes = await readFile(target)
+          const ext = (target.match(/\.[a-z0-9]+$/i) ?? [''])[0].toLowerCase()
+          res.statusCode = 200
+          res.setHeader('content-type', katexTypes[ext] ?? 'application/octet-stream')
+          res.setHeader('content-length', String(bytes.length))
+          res.setHeader('cache-control', 'public, max-age=86400')
+          res.setHeader('access-control-allow-origin', '*')
+          res.end(bytes)
+        } catch (error) {
+          sendJson(res, 404, { error: String(error?.message ?? error) })
+        }
+      },
+    }), 'doc-annotation: GET /doc-annotation/vendor/katex/*')
+  }
+
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if (event?.type !== 'user/message') return
     const blocks = Array.isArray(event.content) ? event.content : []

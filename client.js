@@ -444,6 +444,41 @@ window.__ModuleLoader__.load({
           i += 1
           continue
         }
+        if (line.trim().startsWith('$$')) {
+          // A display formula written as its own fence block:
+          //   $$
+          //   ...latex...
+          //   $$
+          const firstBody = line.trim().slice(2)
+          const start = lineStart
+          const body = []
+          let bodyStart = offset
+          if (firstBody !== '' && !firstBody.endsWith('$$')) {
+            body.push(firstBody)
+          } else if (firstBody.endsWith('$$') && firstBody.length > 2) {
+            const inner = firstBody.slice(0, -2)
+            blocks.push({ kind: 'math', text: inner, start: lineStart + line.indexOf('$$') + 2 })
+            i += 1
+            continue
+          }
+          i += 1
+          while (i < lines.length) {
+            const row = lines[i]
+            const trimmed = row.trim()
+            if (trimmed.endsWith('$$')) {
+              const inner = trimmed.slice(0, -2)
+              if (inner !== '') body.push(inner)
+              offset += row.length + 1
+              i += 1
+              break
+            }
+            body.push(row)
+            offset += row.length + 1
+            i += 1
+          }
+          blocks.push({ kind: 'math', text: body.join('\n'), start: bodyStart })
+          continue
+        }
         if (line.startsWith('```')) {
           const start = lineStart
           const body = []
@@ -704,6 +739,79 @@ window.__ModuleLoader__.load({
         h('mrow', null, nodes))
     }
 
+    // KaTeX is the renderer the built-in preview uses; shipping it keeps formulas
+    // identical there and here instead of a rough MathML approximation.
+    let katexLoading = null
+    function katexAssets() {
+      if (katexLoading !== null) return katexLoading
+      katexLoading = new Promise((resolve, reject) => {
+        try {
+          if (typeof document === 'undefined') { reject(new Error('no document')); return }
+          const base = apiBase() + '/doc-annotation/vendor/katex'
+          if (!document.querySelector('link[data-doc-annotation-katex]')) {
+            const link = document.createElement('link')
+            link.rel = 'stylesheet'
+            link.href = base + '/katex.min.css'
+            link.setAttribute('data-doc-annotation-katex', '1')
+            document.head.appendChild(link)
+          }
+          if (window.katex) { resolve(window.katex); return }
+          const script = document.createElement('script')
+          script.src = base + '/katex.min.js'
+          script.async = true
+          script.onload = () => resolve(window.katex)
+          script.onerror = () => reject(new Error('katex script failed'))
+          document.head.appendChild(script)
+        } catch (error) { reject(error) }
+      })
+      return katexLoading
+    }
+
+    /**
+     * Render one formula. KaTeX once it has loaded, the local MathML subset until
+     * then, so nothing flashes as raw markup.
+     * @param latex - the source between the delimiters.
+     * @param display - display (block) or inline layout.
+     */
+    function MathFormula(props) {
+      const latex = String(props.latex ?? '')
+      const display = props.display === true
+      const [html, setHtml] = useState('')
+      useEffect(() => {
+        let alive = true
+        void (async () => {
+          try {
+            const katex = await katexAssets()
+            if (!alive || !katex) return
+            const rendered = katex.renderToString(latex, {
+              displayMode: display,
+              throwOnError: false,
+              strict: 'ignore',
+              output: 'html',
+              trust: false,
+            })
+            if (alive) setHtml(rendered)
+          } catch { /* keep the fallback */ }
+        })()
+        return () => { alive = false }
+      }, [latex, display])
+      if (html === '') {
+        return h('span', { 'data-katex-pending': '1' }, mathNode(latex, display))
+      }
+      return h('span', {
+        'data-katex': '1',
+        className: display ? 'doc-annotation-math-block' : 'doc-annotation-math-inline',
+        style: display ? { display: 'block', maxWidth: '100%', overflowX: 'auto', overflowY: 'hidden' } : { display: 'inline-block', maxWidth: '100%' },
+        dangerouslySetInnerHTML: { __html: html },
+      })
+    }
+
+
+    /** Inline HTML tags a draft typically carries, mapped to their element. */
+    const INLINE_HTML = {
+      sup: 'sup', sub: 'sub', mark: 'mark', code: 'code', b: 'strong', strong: 'strong',
+      i: 'em', em: 'em', u: 'u', s: 'del', del: 'del', br: 'br', small: 'small',
+    }
 
     /** Delimiters that open and close a formula. */
     const MATH_FENCES = [
@@ -741,8 +849,58 @@ window.__ModuleLoader__.load({
       const nodes = []
       let plain = 0
       let counter = 0
+      // Plain runs keep their exact source offsets, and the small inline HTML
+      // subset a paper draft actually uses (<sup>, <sub>, <mark>, <code>, ...)
+      // renders as markup instead of showing the tags, like the built-in preview.
+      const plainRuns = (from, to, prefix) => {
+        const out = []
+        const slice = text.slice(from, to)
+        const tagPattern = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g
+        let cursor = 0
+        let token = 0
+        const pushText = (textFrom, textTo) => {
+          if (textTo <= textFrom) return
+          out.push(h('span', {
+            key: `${prefix}t${token++}`,
+            'data-s': base + from + textFrom,
+            'data-e': base + from + textTo,
+          }, text.slice(from + textFrom, from + textTo)))
+        }
+        while (cursor < slice.length) {
+          tagPattern.lastIndex = cursor
+          const match = tagPattern.exec(slice)
+          if (match === null) break
+          const closing = match[1] === '/'
+          const name = match[2].toLowerCase()
+          const element = INLINE_HTML[name]
+          if (element === undefined) { cursor = match.index + match[0].length; continue }
+          if (closing) { cursor = match.index + match[0].length; continue }
+          const voidTag = name === 'br'
+          let innerFrom = match.index + match[0].length
+          let innerTo = innerFrom
+          let after = innerFrom
+          if (!voidTag) {
+            const closePattern = new RegExp(`</${name}\\s*>`, 'ig')
+            closePattern.lastIndex = innerFrom
+            const close = closePattern.exec(slice)
+            if (close === null) { cursor = after; continue }
+            innerTo = close.index
+            after = close.index + close[0].length
+          }
+          pushText(cursor, match.index)
+          out.push(h(element, { key: `${prefix}h${token++}` },
+            voidTag ? null : plainRuns(from + innerFrom, from + innerTo, `${prefix}h${token}`)))
+          cursor = after
+        }
+        pushText(cursor, slice.length)
+        return out
+      }
       const pushPlain = (from, to) => {
         if (to <= from) return
+        if (text.slice(from, to).includes('<')) {
+          for (const node of plainRuns(from, to, `${keyBase}p${counter++}`)) nodes.push(node)
+          return
+        }
         nodes.push(h('span', {
           key: `${keyBase}p${counter++}`,
           'data-s': base + from,
@@ -759,10 +917,17 @@ window.__ModuleLoader__.load({
         if (close === -1) { cursor = bodyStart; continue }
         const body = text.slice(bodyStart, close)
         if (body.trim() === '') { cursor = close + fence.close.length; continue }
-        // Prose is not LaTeX: an unmatched delimiter in a draft must not swallow
-        // whole paragraphs into one formula (that rendered a 1800px-wide row).
-        const limit = fence.display ? 2000 : 240
-        if (body.length > limit || /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(body)) {
+        // Guard against an unmatched delimiter swallowing prose, without
+        // rejecting real formulas: single-dollar math must stay on one line,
+        // display math may span lines but not paragraphs, and CJK sentence
+        // punctuation without a \text/\mathrm wrapper means it is prose.
+        const limit = fence.display ? 4000 : 400
+        const sentencePunctuation = /[。！？；]/.test(body)
+        const hasTextWrapper = /\\text|\\mathrm|\\mbox/.test(body)
+        const looksLikeProse = (fence.display ? /\n\s*\n/.test(body) : /\n/.test(body))
+          || body.length > limit
+          || (sentencePunctuation && !hasTextWrapper)
+        if (looksLikeProse) {
           cursor = bodyStart
           continue
         }
@@ -775,7 +940,7 @@ window.__ModuleLoader__.load({
           style: fence.display
             ? { display: 'block', maxWidth: '100%', overflowX: 'auto', padding: '0 1px' }
             : { display: 'inline-block', maxWidth: '100%', padding: '0 1px' },
-        }, mathNode(body, fence.display)))
+        }, h(MathFormula, { latex: body, display: fence.display })))
         cursor = close + fence.close.length
         plain = cursor
       }
@@ -787,6 +952,14 @@ window.__ModuleLoader__.load({
       return blocksOf(source).map((block, index) => {
         const key = `b${index}`
         if (block.kind === 'hr') return h('hr', { key, style: { border: 'none', borderTop: '1px solid ' + C.borderSoft, margin: '18px 0' } })
+        if (block.kind === 'math') {
+          return h('div', {
+            key,
+            'data-s': block.start,
+            'data-e': block.start + block.text.length,
+            style: { margin: '12px 0', maxWidth: '100%', overflowX: 'auto', overflowY: 'hidden' },
+          }, h(MathFormula, { latex: block.text, display: true }))
+        }
         if (block.kind === 'code') {
           return h('pre', {
             key,
@@ -2953,9 +3126,11 @@ window.__ModuleLoader__.load({
         // link or a workspace row opens the annotated tab directly instead of the
         // built-in preview. The built-in renderers stay reachable through the
         // viewer dropdown the document header shows once several match.
+        // Only formats the built-in preview cannot show as an annotatable page
+        // are claimed. Markdown (and the other text formats) stay with the
+        // app's own renderer, which draws formulas, images and inline HTML
+        // correctly; the annotated view is still one click away in the header.
         const ANNOTATED_PATTERNS = [
-          '*.md', '*.markdown',
-          '*.txt', '*.log', '*.csv', '*.tsv',
           '*.pdf',
           '*.docx', '*.doc', '*.odt', '*.rtf',
           '*.pptx', '*.xlsx',
@@ -3069,6 +3244,8 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
+
 
 
 
