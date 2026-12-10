@@ -2,9 +2,15 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-The slow part of revising a draft is rarely the editing. It is telling the other side exactly what to change: pointing at the right sentence, keeping the request where it can be found again, and checking afterwards that it was addressed. Describe "that sentence in the third paragraph" a few times and the discussion starts to drift.
+Reviewing on paper happened in the margin: one pen, one "think about this again", and the note lived exactly where the problem was.
 
-dsh-doc-annotation puts the conversation back on the page: open the Markdown draft in the DSH right sidebar, select the sentence you mean, and comment on it. Annotations travel with your next message as context for the agent; once handled they are archived, and can be recalled when the topic comes back. **The note stays next to the text instead of dissolving into the chat log.**
+Then drafts moved into computers, and comments moved into Word and PDF. The note and the text drifted apart — a sidebar bubble, a separate copy, a copy back, and somewhere in that round trip the versions quietly diverged.
+
+Then the writing side stopped being only human. An agent can produce ten drafts a night, so the bottleneck moved from *writing* to *saying precisely what should change*: describe "that sentence in the third paragraph", or paste the whole section and explain the context again. **The form keeps changing; the need does not — a note has to sit next to the text, and it has to be received intact.**
+
+An agent can rewrite a paragraph ten times over. Why does "change this sentence" still rely on copy-paste and "the third paragraph"?
+
+dsh-doc-annotation puts the margin back: open the Markdown draft in the DSH right sidebar, select the sentence you mean, and comment on it. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves, and anything can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
 It is a DSH plugin bundle (a host module and a client module), version `0.1.0`.
 
