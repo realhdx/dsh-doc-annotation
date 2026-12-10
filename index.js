@@ -1568,6 +1568,78 @@ export function apply(ctx, config) {
     }), `doc-annotation: GET /doc-annotation/vendor/${asset}`)
   }
 
+  // Markdown and formulas render with the same engines the built-in preview
+  // uses, so a manuscript looks identical in the annotated view.
+  {
+    const vendorRoot = join(dirname(fileURLToPath(import.meta.url)), 'vendor')
+    const contentTypes = {
+      '.js': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.woff2': 'font/woff2',
+      '.woff': 'font/woff',
+      '.ttf': 'font/ttf',
+    }
+    const serveVendor = async (req, res, relative) => {
+      if (req.method === 'OPTIONS') { sendPreflight(res); return }
+      try {
+        const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+        const suffix = decodeURIComponent(url.pathname.replace(/^\/doc-annotation\/vendor\/[^/]+\/?/, ''))
+        const target = join(vendorRoot, relative, suffix)
+        if (!target.startsWith(vendorRoot)) { sendJson(res, 403, { error: 'forbidden' }); return }
+        const bytes = await readFile(target)
+        const ext = (target.match(/\.[a-z0-9]+$/i) ?? [''])[0].toLowerCase()
+        res.statusCode = 200
+        res.setHeader('content-type', contentTypes[ext] ?? 'application/octet-stream')
+        res.setHeader('content-length', String(bytes.length))
+        res.setHeader('cache-control', 'public, max-age=86400')
+        res.setHeader('access-control-allow-origin', '*')
+        res.end(bytes)
+      } catch (error) {
+        sendJson(res, 404, { error: String(error?.message ?? error) })
+      }
+    }
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'prefix',
+      path: '/doc-annotation/vendor/katex',
+      handler: (req, res) => serveVendor(req, res, 'katex'),
+    }), 'doc-annotation: GET /doc-annotation/vendor/katex/*')
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'prefix',
+      path: '/doc-annotation/vendor/markdown-it',
+      handler: (req, res) => serveVendor(req, res, 'markdown-it'),
+    }), 'doc-annotation: GET /doc-annotation/vendor/markdown-it/*')
+  }
+
+  // Raw bytes for images a Markdown file references.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/raw',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') { sendPreflight(res); return }
+      if (req.method !== 'GET') { sendJson(res, 405, { error: 'GET only' }); return }
+      try {
+        const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+        const requested = url.searchParams.get('path') ?? ''
+        if (requested === '') { sendJson(res, 400, { error: 'path is required' }); return }
+        const resolved = await resolveDocumentPath(ctx, requested)
+        const bytes = await readFile(resolved)
+        const ext = (resolved.match(/\.[a-z0-9]+$/i) ?? [''])[0].toLowerCase()
+        const types = {
+          '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+          '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml',
+        }
+        res.statusCode = 200
+        res.setHeader('content-type', types[ext] ?? 'application/octet-stream')
+        res.setHeader('content-length', String(bytes.length))
+        res.setHeader('cache-control', 'public, max-age=3600')
+        res.setHeader('access-control-allow-origin', '*')
+        res.end(bytes)
+      } catch (error) {
+        sendJson(res, 404, { error: String(error?.message ?? error) })
+      }
+    },
+  }), 'doc-annotation: GET /doc-annotation/raw')
+
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if (event?.type !== 'user/message') return
     const blocks = Array.isArray(event.content) ? event.content : []

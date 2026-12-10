@@ -774,6 +774,424 @@ window.__ModuleLoader__.load({
       return nodes
     }
 
+    // ---------------------------------------------------- Markdown rendering
+    // The annotated view uses the same engines as the built-in preview
+    // (markdown-it + KaTeX) instead of a hand-written parser, so formulas,
+    // images, tables and inline HTML look the way the manuscript shows them.
+    let katexLoading = null
+    function katexAssets() {
+      if (katexLoading !== null) return katexLoading
+      katexLoading = new Promise((resolve, reject) => {
+        try {
+          if (typeof document === 'undefined') { reject(new Error('no document')); return }
+          const base = apiBase() + '/doc-annotation/vendor/katex'
+          if (!document.querySelector('link[data-doc-annotation-katex]')) {
+            const link = document.createElement('link')
+            link.rel = 'stylesheet'
+            link.href = base + '/katex.min.css'
+            link.setAttribute('data-doc-annotation-katex', '1')
+            document.head.appendChild(link)
+          }
+          if (window.katex) { resolve(window.katex); return }
+          const script = document.createElement('script')
+          script.src = base + '/katex.min.js'
+          script.async = true
+          script.onload = () => resolve(window.katex)
+          script.onerror = () => reject(new Error('katex failed to load'))
+          document.head.appendChild(script)
+        } catch (error) { reject(error) }
+      })
+      return katexLoading
+    }
+
+    let markdownItLoading = null
+    function loadMarkdownIt() {
+      if (markdownItLoading !== null) return markdownItLoading
+      markdownItLoading = new Promise((resolve, reject) => {
+        try {
+          if (typeof document === 'undefined') { reject(new Error('no document')); return }
+          if (window.markdownit) { resolve(window.markdownit); return }
+          const script = document.createElement('script')
+          script.src = apiBase() + '/doc-annotation/vendor/markdown-it/markdown-it.min.js'
+          script.async = true
+          script.onload = () => resolve(window.markdownit)
+          script.onerror = () => reject(new Error('markdown-it failed to load'))
+          document.head.appendChild(script)
+        } catch (error) { reject(error) }
+      })
+      return markdownItLoading
+    }
+
+    /** True when a delimited body is real LaTeX, not prose a stray dollar ate. */
+    function looksLikeFormula(body, display) {
+      if (body.trim() === '') return false
+      if (body.length > (display ? 4000 : 400)) return false
+      if (display ? /\n\s*\n/.test(body) : /\n/.test(body)) return false
+      if (/[。！？；]/.test(body) && !/\\text|\\mathrm|\\mbox/.test(body)) return false
+      return true
+    }
+
+    /** Placeholder that survives Markdown parsing (letters and digits only). */
+    function mathPlaceholder(index) {
+      return 'DOCMATHZ' + index + 'Z'
+    }
+
+    /**
+     * Pull formulas out before parsing, so markdown-it never sees a dollar and
+     * every formula keeps its exact source range.
+     * @param source - the file text.
+     * @param katex - the loaded KaTeX namespace.
+     */
+    function extractFormulas(source, katex) {
+      const formulas = []
+      const rendered = (latex, display) => {
+        try {
+          return katex.renderToString(latex, {
+            displayMode: display, throwOnError: false, strict: 'ignore', output: 'html', trust: false,
+          })
+        } catch { return '' }
+      }
+      let out = ''
+      let i = 0
+      let fence = false
+      const length = source.length
+      while (i < length) {
+        const atLineStart = i === 0 || source[i - 1] === '\n'
+        if (atLineStart && source.startsWith('```', i)) {
+          fence = !fence
+          out += '```'
+          i += 3
+          continue
+        }
+        if (fence) { out += source[i]; i += 1; continue }
+        const lineEndRaw = source.indexOf('\n', i)
+        const lineEnd = lineEndRaw < 0 ? length : lineEndRaw
+        const line = source.slice(i, lineEnd)
+        const trimmed = line.trim()
+        if (atLineStart && trimmed.startsWith('$$')) {
+          const start = i
+          if (trimmed.length > 4 && trimmed.endsWith('$$')) {
+            const body = trimmed.slice(2, -2)
+            if (looksLikeFormula(body, true)) {
+              const html = rendered(body, true)
+              if (html !== '') {
+                formulas.push({ html, display: true, start, end: lineEnd })
+                out += mathPlaceholder(formulas.length - 1)
+                i = lineEnd
+                continue
+              }
+            }
+          } else if (trimmed === '$$') {
+            let cursor = lineEndRaw < 0 ? length : lineEndRaw + 1
+            let closingStart = -1
+            while (cursor <= length) {
+              const nextEol = source.indexOf('\n', cursor)
+              const closeEnd = nextEol < 0 ? length : nextEol
+              if (source.slice(cursor, closeEnd).trim() === '$$') { closingStart = cursor; break }
+              if (nextEol < 0) break
+              cursor = nextEol + 1
+            }
+            if (closingStart >= 0) {
+              const body = source.slice(lineEndRaw + 1, closingStart).replace(/\s+$/, '')
+              if (looksLikeFormula(body, true)) {
+                const html = rendered(body, true)
+                if (html !== '') {
+                  const closingEnd = (() => {
+                    const eol = source.indexOf('\n', closingStart)
+                    return eol < 0 ? length : eol
+                  })()
+                  formulas.push({ html, display: true, start, end: closingEnd })
+                  out += mathPlaceholder(formulas.length - 1)
+                  i = closingEnd
+                  continue
+                }
+              }
+            }
+          }
+        }
+        if (source[i] === '$' && source[i - 1] !== '\\') {
+          const close = source.indexOf('$', i + 1)
+          if (close > i && close < lineEnd) {
+            const body = source.slice(i + 1, close)
+            if (looksLikeFormula(body, false) && !body.includes('`')) {
+              const html = rendered(body, false)
+              if (html !== '') {
+                formulas.push({ html, display: false, start: i, end: close + 1 })
+                out += mathPlaceholder(formulas.length - 1)
+                i = close + 1
+                continue
+              }
+            }
+          }
+        }
+        out += source[i]
+        i += 1
+      }
+      return { text: out, formulas }
+    }
+
+    const MARKDOWN_CSS = [
+      '.doc-annotation-md { font-size: 14px; line-height: 1.85; overflow-wrap: anywhere; word-break: break-word; }',
+      '.doc-annotation-md h1, .doc-annotation-md h2, .doc-annotation-md h3, .doc-annotation-md h4, .doc-annotation-md h5, .doc-annotation-md h6 { line-height: 1.35; margin: 22px 0 10px; font-weight: 600; }',
+      '.doc-annotation-md h1 { font-size: 26px; } .doc-annotation-md h2 { font-size: 22px; }',
+      '.doc-annotation-md h3 { font-size: 19px; } .doc-annotation-md h4 { font-size: 17px; }',
+      '.doc-annotation-md p { margin: 10px 0; }',
+      '.doc-annotation-md ul, .doc-annotation-md ol { margin: 6px 0; padding-left: 24px; }',
+      '.doc-annotation-md li { margin: 3px 0; }',
+      '.doc-annotation-md pre { padding: 10px 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; line-height: 1.5; background: rgba(127,127,127,.14); }',
+      '.doc-annotation-md code { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: .92em; }',
+      '.doc-annotation-md :not(pre) > code { padding: 1px 4px; border-radius: 3px; background: rgba(127,127,127,.16); }',
+      '.doc-annotation-md blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid rgba(127,127,127,.35); opacity: .92; }',
+      '.doc-annotation-md table { border-collapse: collapse; font-size: 13px; display: block; overflow-x: auto; max-width: 100%; }',
+      '.doc-annotation-md th, .doc-annotation-md td { padding: 4px 10px; border-bottom: 1px solid rgba(127,127,127,.25); }',
+      '.doc-annotation-md img { max-width: 100%; height: auto; display: block; margin: 12px auto; }',
+      '.doc-annotation-md hr { border: none; border-top: 1px solid rgba(127,127,127,.3); margin: 18px 0; }',
+      '.doc-annotation-md .md-math-block { margin: 12px 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; }',
+      '.doc-annotation-md .md-math-inline { display: inline-block; max-width: 100%; }',
+      '.doc-annotation-md .md-math-block .katex-display { margin: 0; }',
+      '.doc-annotation-md mark[data-ann] { padding: 0 1px; border-radius: 2px; cursor: pointer; }',
+    ].join('\n')
+
+    function ensureMarkdownStyles() {
+      if (typeof document === 'undefined') return
+      if (document.querySelector('style[data-doc-annotation-md]')) return
+      const style = document.createElement('style')
+      style.setAttribute('data-doc-annotation-md', '1')
+      style.textContent = MARKDOWN_CSS
+      document.head.appendChild(style)
+    }
+
+    /**
+     * Render Markdown with the real engines.
+     * @param source - the file text.
+     * @param path - workspace-relative path of the file, used for images.
+     */
+    async function renderMarkdown(source, path) {
+      const [markdownit, katex] = await Promise.all([loadMarkdownIt(), katexAssets()])
+      ensureMarkdownStyles()
+      const md = markdownit({ html: true, linkify: false, breaks: false, typographer: false })
+      const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : ''
+      md.renderer.rules.image = (tokens, idx) => {
+        const token = tokens[idx]
+        const src = token.attrGet('src') ?? ''
+        const resolved = /^(https?:|data:|dsh-resource:)/i.test(src)
+          ? src
+          : apiBase() + '/doc-annotation/raw?path=' + encodeURIComponent(directory + src.replace(/^\.\//, ''))
+        const title = token.attrGet('title') ?? ''
+        const alt = md.utils.escapeHtml(token.content ?? '')
+        return '<img src="' + resolved + '" alt="' + alt + '"' + (title ? ' title="' + md.utils.escapeHtml(title) + '"' : '') + '>'
+      }
+      const extracted = extractFormulas(source, katex)
+      let html = md.render(extracted.text)
+      for (let index = 0; index < extracted.formulas.length; index += 1) {
+        const formula = extracted.formulas[index]
+        const placeholder = mathPlaceholder(index)
+        const element = formula.display
+          ? '<div class="md-math-block" data-ms="' + formula.start + '" data-me="' + formula.end + '">' + formula.html + '</div>'
+          : '<span class="md-math-inline" data-ms="' + formula.start + '" data-me="' + formula.end + '">' + formula.html + '</span>'
+        html = html.split('<p>' + placeholder + '</p>').join(element)
+        html = html.split(placeholder).join(element)
+      }
+      return html
+    }
+
+    /**
+     * The text a reader actually sees, paired with each character's offset in
+     * the Markdown source. Structure markers, HTML tags, link targets and whole
+     * formulas are skipped; code and prose are kept; whitespace collapses to a
+     * single space because the DOM never shows the block separators.
+     * @param source - the file text.
+     */
+    function visibleSource(source) {
+      const out = []
+      let index = 0
+      const length = source.length
+      const pushChar = (char, offset) => {
+        if (char === '\n' || char === '\r' || char === '\t' || char === ' ') {
+          if (out.length === 0 || out[out.length - 1].char !== ' ') out.push({ char: ' ', offset })
+          return
+        }
+        out.push({ char, offset })
+      }
+      const skipTo = (needle, from) => {
+        const found = source.indexOf(needle, from)
+        return found < 0 ? length : found + needle.length
+      }
+      while (index < length) {
+        const char = source[index]
+        const lineStart = index === 0 || source[index - 1] === '\n'
+        if (lineStart) {
+          const eolIndex = source.indexOf('\n', index)
+          const lineEnd = eolIndex < 0 ? length : eolIndex
+          const line = source.slice(index, lineEnd)
+          const marker = /^(\s*)([-*+]|\d+[.)])\s+/.exec(line)
+          if (marker) { index += marker[0].length; continue }
+          const heading = /^(\s*)#{1,6}\s+/.exec(line)
+          if (heading) { index += heading[0].length; continue }
+          const quote = /^(\s*)>\s?/.exec(line)
+          if (quote) { index += quote[0].length; continue }
+          if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) { index = lineEnd; continue }
+        }
+        if (source.startsWith('```', index)) { index += 3; continue }
+        if (char === '`') { index += 1; continue }
+        if (char === '$' && source[index + 1] === '$') {
+          const close = source.indexOf('$$', index + 2)
+          index = close < 0 ? length : close + 2
+          continue
+        }
+        if (char === '$') {
+          const close = source.indexOf('$', index + 1)
+          const eol = source.indexOf('\n', index)
+          if (close > 0 && (eol < 0 || close < eol)) { index = close + 1; continue }
+          index += 1
+          continue
+        }
+        if (char === '<' && /^<[/!]?[a-zA-Z][^>]*>/.test(source.slice(index, index + 200))) {
+          index = skipTo('>', index)
+          continue
+        }
+        if (char === '!' && source[index + 1] === '[') {
+          const closeBracket = source.indexOf(']', index)
+          const openParen = closeBracket >= 0 ? source.indexOf('(', closeBracket) : -1
+          if (closeBracket > index && (openParen === closeBracket + 1)) {
+            index = skipTo(')', openParen)
+            continue
+          }
+          index += 2
+          continue
+        }
+        if (char === '[') {
+          // A link keeps its label and drops the brackets; a literal bracket in
+          // HTML content (for example <sup>[L-01]</sup>) stays.
+          const eol = source.indexOf('\n', index)
+          const lineEnd = eol < 0 ? length : eol
+          const label = source.slice(index, lineEnd)
+          if (/\[[^\]]*\]\([^)]*\)/.test(label)) { index += 1; continue }
+          pushChar(char, index)
+          index += 1
+          continue
+        }
+        if (char === ']' && source[index + 1] === '(') { index = skipTo(')', index + 1); continue }
+        if (char === '\\') { index += 2; continue }
+        if ('|#*_~'.includes(char)) { index += 1; continue }
+        pushChar(char, index)
+        index += 1
+      }
+      return out
+    }
+
+    /**
+     * Give every text run its source offset and wrap annotated ranges, so a
+     * selection keeps producing real source offsets.
+     * @param container - the rendered Markdown root.
+     * @param source - the file text.
+     * @param annotations - ranges to highlight.
+     * @param onOpen - click handler for a highlight.
+     */
+    function decorateMarkdown(container, source, annotations, onOpen) {
+      const insideMath = (node) => {
+        let element = node.parentElement
+        while (element && element !== container) {
+          if (element.classList && (element.classList.contains('katex') || element.classList.contains('md-math-block') || element.classList.contains('md-math-inline'))) return true
+          element = element.parentElement
+        }
+        return false
+      }
+      const visible = visibleSource(source)
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
+      const textNodes = []
+      let node = walker.nextNode()
+      while (node) {
+        if (!insideMath(node)) textNodes.push(node)
+        node = walker.nextNode()
+      }
+      const spans = []
+      let pointer = 0
+      for (const textNode of textNodes) {
+        const raw = Array.from(textNode.nodeValue ?? '')
+        if (raw.length === 0) continue
+        const chars = raw.map((char) => (char === '\n' || char === '\r' || char === '\t' ? ' ' : char))
+        const offsets = []
+        for (const char of chars) {
+          let guard = 0
+          while (pointer < visible.length && visible[pointer].char !== char && guard < 400) { pointer += 1; guard += 1 }
+          if (pointer < visible.length && visible[pointer].char === char) {
+            offsets.push(visible[pointer].offset)
+            pointer += 1
+          } else {
+            offsets.push(pointer < visible.length ? visible[pointer].offset : source.length)
+          }
+        }
+        let runStart = 0
+        const runs = []
+        for (let index = 0; index < raw.length; index += 1) {
+          const next = index + 1
+          if (next >= raw.length || offsets[next] !== offsets[index] + 1) {
+            runs.push({ start: runStart, end: next })
+            runStart = next
+          }
+        }
+        const fragment = document.createDocumentFragment()
+        for (const run of runs) {
+          const span = document.createElement('span')
+          span.setAttribute('data-s', String(offsets[run.start]))
+          span.setAttribute('data-e', String(offsets[run.end - 1] + 1))
+          span.textContent = raw.slice(run.start, run.end).join('')
+          fragment.appendChild(span)
+          spans.push(span)
+        }
+        textNode.parentNode.replaceChild(fragment, textNode)
+      }
+      for (const annotation of annotations) {
+        if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
+        for (const span of spans) {
+          if (!span.parentNode) continue
+          const spanStart = Number(span.getAttribute('data-s'))
+          const spanEnd = Number(span.getAttribute('data-e'))
+          const from = Math.max(spanStart, annotation.start)
+          const to = Math.min(spanEnd, annotation.end)
+          if (to <= from) continue
+          const text = span.textContent ?? ''
+          const mark = document.createElement('mark')
+          mark.setAttribute('data-ann', String(annotation.id))
+          mark.setAttribute('data-s', String(from))
+          mark.setAttribute('data-e', String(to))
+          if (annotation.note) mark.title = annotation.note
+          const colors = MARK_COLORS[annotation.status] ?? MARK_COLORS.draft
+          mark.style.background = colors.background
+          mark.style.borderBottom = colors.borderBottom
+          mark.textContent = text.slice(from - spanStart, to - spanStart)
+          const head = text.slice(0, from - spanStart)
+          const tail = text.slice(to - spanStart)
+          if (head !== '') {
+            const before = document.createElement('span')
+            before.setAttribute('data-s', String(spanStart))
+            before.setAttribute('data-e', String(from))
+            before.textContent = head
+            span.parentNode.insertBefore(before, span)
+          }
+          span.parentNode.insertBefore(mark, span)
+          if (tail !== '') {
+            const after = document.createElement('span')
+            after.setAttribute('data-s', String(to))
+            after.setAttribute('data-e', String(spanEnd))
+            after.textContent = tail
+            span.parentNode.insertBefore(after, span)
+          }
+          span.parentNode.removeChild(span)
+          break
+        }
+      }
+      const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
+      container.onclick = (event) => {
+        const mark = event.target?.closest?.('mark[data-ann]')
+        if (!mark) return
+        event.stopPropagation()
+        const annotation = byId.get(mark.getAttribute('data-ann'))
+        if (annotation) onOpen(annotation, event)
+      }
+    }
+
     function renderDocument(source, annotations, onOpen) {
       return blocksOf(source).map((block, index) => {
         const key = `b${index}`
@@ -1865,6 +2283,7 @@ window.__ModuleLoader__.load({
       const isTable = extension === 'csv' || extension === 'tsv'
       const isOffice = OFFICE_EXTENSIONS.includes(extension)
       const isPdf = extension === 'pdf'
+      const isMarkdown = extension === 'md' || extension === 'markdown'
 
       // In office text mode the visible text is the extracted one, so the
       // selection offsets must come from it rather than the raw bytes.
@@ -1906,6 +2325,43 @@ window.__ModuleLoader__.load({
       const pageCompose = useRef(null)
       const [panel, setPanel] = useState(null)
       const rootRef = useRef(null)
+      const mdRoot = useRef(null)
+      const [mdHtml, setMdHtml] = useState('')
+      const [mdFailed, setMdFailed] = useState('')
+
+      useEffect(() => {
+        if (!isMarkdown || source === '') return undefined
+        let cancelled = false
+        setMdFailed('')
+        void (async () => {
+          try {
+            const html = await renderMarkdown(source, path)
+            if (!cancelled) setMdHtml(html)
+          } catch (error) {
+            if (!cancelled) setMdFailed(String(error?.message ?? error))
+          }
+        })()
+        return () => { cancelled = true }
+      }, [isMarkdown, source, path])
+
+      // Highlight annotations on the rendered Markdown once it is in the DOM.
+      useEffect(() => {
+        if (!isMarkdown) return undefined
+        const root = mdRoot.current
+        if (!root || mdHtml === '') return undefined
+        root.innerHTML = mdHtml
+        const visible = annotations.filter((annotation) => annotation.status !== 'archived' || annotation.id === props.focusId)
+        const composing = panel && panel.mode === 'compose'
+          && Number.isInteger(panel.start) && Number.isInteger(panel.end)
+          && panel.end > panel.start
+          ? [{ id: '__draft__', start: panel.start, end: panel.end, status: 'draft', line: 0, note: '', quote: '' }]
+          : []
+        decorateMarkdown(root, source, visible.concat(composing), (annotation, event) => {
+          if (annotation && annotation.id === '__draft__') return
+          openPanel(annotation, event)
+        })
+        return undefined
+      }, [isMarkdown, mdHtml, source, annotations, panel, props.focusId])
 
       // Jumping from the list scrolls the annotation into view once, then
       // clears the target so ordinary scrolling stays free.
@@ -2271,6 +2727,15 @@ window.__ModuleLoader__.load({
               // Archived annotations stay out of the body, except the one being
               // jumped to: it must exist to be scrolled to and flashed.
               if (isTable) return renderDelimited(source, extension === 'tsv' ? '\t' : ',')
+              // Markdown is rendered by markdown-it + KaTeX — the same engines
+              // the built-in preview uses — instead of the hand-written parser.
+              if (isMarkdown) {
+                if (mdFailed !== '') {
+                  return h('div', { key: 'md-error', style: { fontSize: 12, opacity: 0.75 } },
+                    L(`Markdown 渲染失败：${mdFailed}`, `Markdown failed: ${mdFailed}`))
+                }
+                return h('div', { key: 'md', ref: mdRoot, className: 'doc-annotation-md' })
+              }
               // While a comment is being written the DOM selection is gone, so
               // draw the pending range ourselves: the highlight must not vanish.
               const composing = panel && panel.mode === 'compose'
