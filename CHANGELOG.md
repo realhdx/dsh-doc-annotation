@@ -1,3 +1,6 @@
+## 0.2.16 (2026-12-11)
+
+- **多字形公式批注也能高亮**：选中 `K_k` 这类跨多个 KaTeX 文本节点的片段时，按字符序列匹配，分别包住 `K`、`k` 两个字形（写批注期间与保存后都生效），不再出现“面板打开了但没有高亮”。
 ## 0.2.15 (2026-12-11)
 
 - **删除未发送的批注时，会话输入框里的蓝色引用块会一起移除**：删除批注与移除 `## User Comment · <id>` 这一段在同一个动作里完成，清理 `insertedBlocks` 记忆，输入框剩下的文字原样保留（实测：保存后输入框有引用块 → 删除批注 → 输入框为空、批注存储为 0）。
@@ -155,6 +158,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

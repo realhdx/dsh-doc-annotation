@@ -1466,28 +1466,40 @@ window.__ModuleLoader__.load({
         }
       }
       // Formula-glyph annotations: the range is the whole formula, the prefix
-      // holds the selected glyphs, so only those glyphs get wrapped.
+      // holds the selected glyphs, so only those glyphs get wrapped. Multi-glyph
+      // picks (for example "K k") are matched as a sequence across text nodes.
+      const glyphTokens = (glyph) => Array.from(String(glyph)).filter((ch) => ch.trim() !== '' && !/[\u200b\u200c\u200d\ufe0f]/.test(ch))
       for (const annotation of resolved) {
         const glyph = String(annotation.prefix ?? '').trim()
-        if (glyph === '') continue
+        const tokens = glyphTokens(glyph)
+        if (tokens.length === 0) continue
         const mathNode = Array.from(container.querySelectorAll('[data-ms][data-me]')).find((node) => (
           Number(node.getAttribute('data-ms')) === annotation.start
           && Number(node.getAttribute('data-me')) === annotation.end
         ))
         if (!mathNode) continue
-        const glyphWalker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, {
+        const walker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, {
           acceptNode: (node) => (node.parentElement?.closest?.('.katex-mathml') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
         })
-        let glyphNode = glyphWalker.nextNode()
-        while (glyphNode) {
-          const value = glyphNode.nodeValue ?? ''
-          const at = value.indexOf(glyph)
-          if (at >= 0) {
-            paintAt(glyphNode, at, at + Array.from(glyph).length, annotation)
-            break
+        const targets = []
+        let tokenIndex = 0
+        let node = walker.nextNode()
+        while (node && tokenIndex < tokens.length) {
+          const chars = Array.from(node.nodeValue ?? '')
+          let first = -1
+          let last = -1
+          for (let index = 0; index < chars.length && tokenIndex < tokens.length; index += 1) {
+            const char = chars[index]
+            if (char.trim() === '' || /[\u200b\u200c\u200d\ufe0f]/.test(char)) continue
+            if (normalizeGlyph(char) !== normalizeGlyph(tokens[tokenIndex])) continue
+            if (first < 0) first = index
+            last = index
+            tokenIndex += 1
           }
-          glyphNode = glyphWalker.nextNode()
+          if (first >= 0) targets.push({ node, from: first, to: last + 1 })
+          node = walker.nextNode()
         }
+        for (const target of targets) paintAt(target.node, target.from, target.to, annotation)
       }
 
       container.onmousedown = (event) => {
