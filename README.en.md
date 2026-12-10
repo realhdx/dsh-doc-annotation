@@ -10,14 +10,31 @@ That ticket was issued long ago. **People with paper wrote the note beside the v
 
 dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent, it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
-It is a DSH plugin bundle (a host module and a client module), version `0.1.1`. **The pen goes back in your hand**, and the tool becomes the efficient help it was meant to be.
+It is a DSH plugin bundle (a host module and a client module), version `0.2.0`. **The pen goes back in your hand**, and the tool becomes the efficient help it was meant to be.
+
+## Supported formats
+
+The annotated view picks a renderer per file: text formats take text annotations, paginated and image formats take dragged regions.
+
+| Format | View | Text annotation | Region annotation | Notes |
+| --- | --- | --- | --- | --- |
+| `.md` `.markdown` | Annotated view (highlight + line number) | ✅ | — | Math in `$…$` / `$$…$$` / `\(…\)` / `\[…\]` renders as MathML (fractions, roots, sub/superscripts, Greek, sums and integrals, `aligned` and other environments) |
+| `.txt` `.log`, other plain text | Text view | ✅ | — | Same selection and highlight as Markdown |
+| `.csv` `.tsv` | Table view | ✅ | — | Sticky header; cells keep source offsets, so selecting cell text annotates it |
+| `.pdf` | Page view | ✅ | ✅ | Rendered with pdf.js, page by page; text layer selectable, regions draggable |
+| `.docx` `.doc` `.odt` `.rtf` | Page view | ✅ | ✅ | Converted to PDF by Office or a local converter first, so the layout matches Word; cached under `storage/doc-annotation/pdf/` |
+| `.pptx` `.xlsx` | Page view | ✅ | ✅ | Same conversion, paginated per slide or sheet |
+| `.png` `.jpg` `.jpeg` `.gif` `.webp` `.bmp` | Image view | — | ✅ | Drag a region; a click on empty space dismisses the strip |
+
+Formulas inside paginated files (PDF/Word/PPT/Excel) are drawn by the converter as page content and **cannot be selected individually**; use Markdown when you need to annotate a formula on its own.
 
 ## Overview
 
 | Scenario | Current behaviour |
 | --- | --- |
-| Saying it on the page | The sidebar renders the Markdown; select a passage to quote or comment, and the commented sentence is highlighted with its line number |
-| Keeping the text in sight | The editor docks at the bottom of the pane, so the document stays visible; Enter saves, Shift+Enter adds a line |
+| Saying it on the page | Select a passage to quote or comment: the commented text is highlighted with its number, and paginated files also take dragged regions |
+| Keeping the text in sight | The editor docks at the bottom of the pane, so the document stays visible; the pending selection stays highlighted while you type; Enter saves, Shift+Enter adds a line |
+| Annotations join the message | A saved annotation enters the input as a blue quote and rides your next message; the switch above turns the batch off, and `>` expands a per-item checklist |
 | One thread per remark | Both you and the agent can reply, edit, resolve (which archives), recall or delete |
 | Handled items leave the page | Once the agent confirms a fix it archives in the same turn; recall from "Show archived → Continue discussion" |
 | Reconciling later | The timeline records creation, delivery, every reply and archiving; the delivered text stays in `meta.deliveries`, replayable with `annotations(action:"history")` |
@@ -29,7 +46,7 @@ Pick one path; installation finishes with a DSH restart.
 
 | Install it yourself | Hand it to an AI |
 | --- | --- |
-| Download the ZIP and its `.sha256` from the [v0.1.1 release](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.1.1) and follow [INSTALL.md](INSTALL.md). | Send the line below to an agent that can operate the target machine; it follows [the AI deploy guide](docs/AI-DEPLOY.md) and verifies the result. |
+| Download the ZIP and its `.sha256` from the [v0.2.0 release](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.2.0) and follow [INSTALL.md](INSTALL.md). | Send the line below to an agent that can operate the target machine; it follows [the AI deploy guide](docs/AI-DEPLOY.md) and verifies the result. |
 
 ```text
 Download the latest dsh-doc-annotation release from https://github.com/realhdx/dsh-doc-annotation/releases
@@ -59,10 +76,10 @@ Details: [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Boundaries
 
-- Inline annotations cover Markdown and plain text; PDF and Word continue in the built-in preview.
-- Highlights appear in the annotated view; the built-in preview stays the familiar read-only view, and the two do not interfere.
-- Quote puts the passage on the clipboard, ready to paste: the document pane cannot reach the composer editor, and the clipboard route is the steadier one.
-- In `context` mode annotations arrive as material for that turn: the transcript keeps only what you wrote, while the receipt, the delivery log and the timeline carry the record.
+- Inline text annotations cover Markdown, plain text, CSV/TSV and the text layer of paginated files (PDF/Word/PPT/Excel); region annotations cover paginated files and images.
+- Word, PowerPoint and Excel are converted to PDF first, so you see the **converted layout**; the conversion needs Office or LibreOffice on that machine.
+- Formulas inside paginated files are part of the page content and cannot be selected individually; use Markdown to annotate a formula on its own.
+- A saved annotation enters the input as a quote; the composer API only appends, so **the plugin cannot retract an inserted block** — press Backspace to remove it, while the switch merely stops future insertions.
 - Interface changes take effect after a DSH restart, since client modules load at start-up.
 - Records archived before 0.1.0 carry an estimated `archivedAt`, marked `archivedAtInferred`.
 
