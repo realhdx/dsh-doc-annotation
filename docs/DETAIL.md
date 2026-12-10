@@ -280,3 +280,20 @@ sel box {"x":0.1472,"y":0.1175,"w":0.3043,"h":0.0829}
 ```
 
 坐标与文字位置一致（首行在页高 11.7% 处）。
+
+## 选框只标一行（2026-12-10 收口）
+
+文字批注的框取**选区起点所在行**的矩形，而不是所有行矩形的并集：并集在拖选稍微带过下一行时就会膨胀成两三行高的块。
+
+```js
+const first = rects.reduce((best, rect) => (rect.top < best.top ? rect : best), rects[0])
+box = { x: first.left, y: first.top, w: first.width, h: first.height }
+```
+
+实测（`probe.docx` 首行，`Format probe`）：
+
+```
+rect {x:0.1472, y:0.1175, w:0.1381, h:0.0234}
+```
+
+`h=0.0234` 正好是一行的高度（约页高的 2.3%），框只覆盖被选中的那一行。

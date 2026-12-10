@@ -734,15 +734,15 @@ window.__ModuleLoader__.load({
         const rects = Array.from(range.getClientRects()).filter(rect => rect.width >= 1 && rect.height >= 1)
         let box = null
         if (rects.length > 0 && bounds.width > 0 && bounds.height > 0) {
-          const left = Math.min(...rects.map(rect => rect.left))
-          const top = Math.min(...rects.map(rect => rect.top))
-          const right = Math.max(...rects.map(rect => rect.right))
-          const bottom = Math.max(...rects.map(rect => rect.bottom))
+          // Mark the line the annotation starts on: a union of every rect grows
+          // to several lines as soon as the drag grazes the next one.
+          const first = rects.reduce((best, rect) => (rect.top < best.top || (rect.top === best.top && rect.left < best.left) ? rect : best), rects[0])
+          const height = Math.max(first.height, rects[0].height)
           box = {
-            x: (left - bounds.left) / bounds.width,
-            y: (top - bounds.top) / bounds.height,
-            w: (right - left) / bounds.width,
-            h: (bottom - top) / bounds.height,
+            x: (first.left - bounds.left) / bounds.width,
+            y: (first.top - bounds.top) / bounds.height,
+            w: (first.right - first.left) / bounds.width,
+            h: height / bounds.height,
           }
         }
         setDraft({
