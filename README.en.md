@@ -57,11 +57,11 @@ Details: [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Known limitations
 
-- Inline annotations cover Markdown and plain text; PDF and Word keep the built-in preview.
-- Highlights exist only in the plugin's annotated view, not in the built-in preview.
-- The document pane cannot reach the composer's editor API, so Quote copies to the clipboard instead of inserting into the draft.
-- In `context` mode annotations are not part of the chat transcript; the receipt, the delivery log and the timeline are the record.
-- Client code does not hot-reload; interface changes need a restart.
+- Inline annotations cover Markdown and plain text; PDF and Word continue in the built-in preview.
+- Highlights appear in the annotated view; the built-in preview stays the familiar read-only view, and the two do not interfere.
+- Quote puts the passage on the clipboard, ready to paste: the document pane cannot reach the composer editor, and the clipboard route is the steadier one.
+- In `context` mode annotations arrive as material for that turn: the transcript keeps only what you wrote, while the receipt, the delivery log and the timeline carry the record.
+- Interface changes take effect after a DSH restart, since client modules load at start-up.
 - Records archived before 0.1.0 carry an estimated `archivedAt`, marked `archivedAtInferred`.
 
 ## Layout
@@ -81,6 +81,8 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+
 
 
 
