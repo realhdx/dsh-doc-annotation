@@ -2911,15 +2911,33 @@ window.__ModuleLoader__.load({
 
         // Header action inside the built-in preview: hand the current file to
         // our own document tab.
+        // Opening a supported document in the built-in preview switches to the
+        // annotated view once, so a fresh session gets the strip instead of a
+        // read-only preview. Returning to the preview afterwards is respected:
+        // the address is remembered and never forced again in this app run.
+        const autoOpenedDocuments = new Set()
+        const PreviewDocumentAction = (props) => {
+          const session = props.session?.id ?? props.sessionId ?? lastSessionId
+          const absolutePath = props.absolutePath
+          const addressOf = () => `dsh-resource://file/session/${session}/${encodeURI(String(absolutePath).replace(/\\/g, '/'))}`
+          useEffect(() => {
+            if (!session || !absolutePath) return
+            const key = `${session}|${absolutePath}`
+            if (autoOpenedDocuments.has(key)) return
+            autoOpenedDocuments.add(key)
+            try { showDocument(addressOf()) } catch { /* preview already gone */ }
+          }, [session, absolutePath])
+          return iconButton('comment', T.annotatedView, () => {
+            if (!session || !absolutePath) return
+            showDocument(addressOf())
+          })
+        }
+
         ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({
           name: 'sidebar.right.tab.document.actions',
           id: 'doc-annotation-open',
           order: 10,
-        }, (props) => iconButton('comment', T.annotatedView, () => {
-          const session = props.session?.id ?? props.sessionId ?? lastSessionId
-          if (!session || !props.absolutePath) return
-          showDocument(`dsh-resource://file/session/${session}/${encodeURI(props.absolutePath.replace(/\\/g, '/'))}`)
-        }))), 'doc-annotation: preview header action')
+        }, PreviewDocumentAction)), 'doc-annotation: preview header action')
 
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: ANNOTATED_ID,
