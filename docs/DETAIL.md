@@ -214,3 +214,28 @@ Office 文档有两种视图，用页签工具条的 `● 页面 / ○ 文字` �
 - **点击已有框可编辑**：`PdfPane` 页面容器加了命中测试，点击落在某条批注的 `rect` 内即打开该批注面板。
 
 实测：`/doc-annotation/pdf?path=.tmp/fmt/probe.docx` → 200，35607 字节，magic `%PDF`；视图里 docx 正常显示为 PDF 页面，已有批注按 `rect` 画红框，选字后气泡为浅色且可读。
+
+## 交互收口（2026-12-10，实测）
+
+统一交互：**页面上选字即批注，空白处拖动即框选**，没有模式按钮。
+
+拖动与选区的判定：
+
+- `pointerdown` 记录起点（`dragRef = {ox, oy}`）
+- `pointerup` 用事件坐标与起点求差得到矩形，**不依赖 `pointermove`**（指针捕获下 move 不保证送达）
+- 有选区且拖动幅度 < 3% → 文字批注；否则 → 区域批注
+- 气泡与页面共用容器，气泡内的 `pointerdown` / `click` 直接 `return`，否则会被当成「0 尺寸拖动」或「点击空白」而清掉草稿
+
+批注输入框位于面板底部（`position: sticky`），始终可见，`autoFocus` + `Enter` 保存 / `Shift+Enter` 换行。
+
+实测（`probe.docx`）：
+
+```
+pointerup page 1 quote_len 32 w 0.475 h 0.103
+save called draft yes dragging no note_len 4
+annotations.json → {kind:'region', rect:{0.1083,0.2100,0.4748,0.1027}, note:'note', status:'draft'}
+```
+
+投递：`agent/pre-step` 把批注块**追加到用户那条消息的 content 末尾**（不再新增一条消息），界面显示为「（随上一条消息一起提交的 N 条批注）」。
+
+存储：`readStore` / `writeStore` 现在保留 `meta`，投递记录（`meta.deliveries`）不再被覆盖清空。

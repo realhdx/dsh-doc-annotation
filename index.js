@@ -287,7 +287,10 @@ async function readStore(settings) {
     if (!parsed || typeof parsed !== 'object' || typeof parsed.files !== 'object' || parsed.files === null) {
       return { version: 1, files: {} }
     }
-    return { version: 1, files: parsed.files }
+    // Keep meta: delivery receipts live there, and dropping it on read
+    // would silently erase the history on the next write.
+    const meta = parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : {}
+    return { version: 1, files: parsed.files, meta }
   } catch {
     return { version: 1, files: {} }
   }
@@ -303,7 +306,7 @@ async function writeStore(settings, store) {
   await mkdir(dir, { recursive: true })
   const file = join(dir, 'annotations.json')
   const temporary = `${file}.${randomUUID()}.tmp`
-  await writeFile(temporary, JSON.stringify({ version: 1, files: store.files }, null, 2), 'utf8')
+  await writeFile(temporary, JSON.stringify({ version: 1, files: store.files, meta: store.meta ?? {} }, null, 2), 'utf8')
   await rename(temporary, file)
 }
 
@@ -971,8 +974,11 @@ async function sendDraftAnnotations(ctx, settings, sessionId) {
       if (annotation.status === 'draft') drafts.push({ path, annotation })
     }
   }
-  if (drafts.length === 0) return { error: 'nothing to send' }
-  const text = drafts.map(row => commentBlock(row.annotation)).join('\n\n')
+  // Nothing pending is normal: the previous turn may have delivered them, so
+  // report a zero count instead of failing the click with HTTP 400.
+  if (drafts.length === 0) return { sent: 0, message: '没有待发送的批注；可能已随上一条消息发出。' }
+  const attachment = drafts.map(row => commentBlock(row.annotation)).join('\n\n')
+  const text = attachment
   const controller = typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
   if (controller === undefined || typeof controller.prompt !== 'function') {
     return { error: 'session controller unavailable' }
@@ -1522,14 +1528,30 @@ export function apply(ctx, config) {
         const drafts = await collectDrafts(settings)
         if (drafts.length === 0) return decision
         const attachment = attachmentText(drafts)
-        const attached = {
-          ...decision,
-          messages: [...decision.messages, {
-            id: randomUUID(),
-            role: 'user',
-            content: [{ type: 'text', text: attachment }],
-            source: { kind: 'doc-annotation', form: 'notice', summary: `${drafts.length} 条批注` },
-          }],
+        // Append to the user's own message instead of adding a second message:
+        // the annotations should read as the tail of what the user just sent,
+        // not as a separate turn.
+        const messages = [...decision.messages]
+        const targetIndex = messages.findLastIndex((message) => message && message.role === 'user' && Array.isArray(message.content))
+        let attached
+        if (targetIndex >= 0) {
+          const target = messages[targetIndex]
+          messages[targetIndex] = {
+            ...target,
+            content: [...target.content, { type: 'text', text: `\n\n${attachment}` }],
+          }
+          attached = { ...decision, messages }
+        } else {
+          // No user message to extend (unusual): fall back to a notice message.
+          attached = {
+            ...decision,
+            messages: [...messages, {
+              id: randomUUID(),
+              role: 'user',
+              content: [{ type: 'text', text: attachment }],
+              source: { kind: 'doc-annotation', form: 'notice', summary: `${drafts.length} 条批注` },
+            }],
+          }
         }
         await settleQuotedAnnotations(settings, attachment)
         await recordDelivery(settings, drafts, 'context', attachment)
