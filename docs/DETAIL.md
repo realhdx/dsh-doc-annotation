@@ -447,3 +447,14 @@ UI 侧另经截图确认：md 公式（行内/块级/跨公式选中出浮条）
 - 箭头为实心 ▶/▼（字号 15、加粗），点击展开/收起，默认收起
 - 样式无边框无底色，字号 11，减少视觉重量
 - 同一批注只插入一次：输入框已含同一块时跳过（`draft.includes(block)`），避免重启后重复叠加
+
+### 引用块为什么只能追加（2026-12-11 查证）
+
+`@deepseek-ai/dsh-client-ui-conversation` 的 README（安装在
+`resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation/README.md`）写明：
+
+- `inputActions.insertQuote(text, summary?)`：只在纯文本模式插入一段引用；
+- `InputActions.captureInsertion()` + `insertText(text, span)`：整块替换的写入口；
+- **没有任何“删除某段草稿”的 API**。
+
+所以插件无法把已插入的引用块撤回。曾经的“自愈”逻辑（发现块不在输入框里就清掉已插入记录）导致每次重启重新插入一份，是重复引用的根因；现已移除。现在同一批注只插入一次，记录持久化在 `localStorage`，用户手动删掉后不会自动补回。

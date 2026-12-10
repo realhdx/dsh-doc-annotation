@@ -1,3 +1,4 @@
+
 /**
  * Browser half of the document-annotation bundle.
  *
@@ -2454,8 +2455,36 @@ window.__ModuleLoader__.load({
     }
 
     /** One-line description of a parked annotation for the dock list. */
-    /** Annotation ids already inserted into the composer (survives dock remounts). */
-    const insertedBlocks = new Set()
+    /**
+     * Annotation ids already inserted into the composer. Persisted because the
+     * composer keeps its text across restarts: an in-memory guard would insert
+     * the same block again after every reload.
+     */
+    const insertedBlocks = {
+      key() { return 'doc-annotation-inserted' },
+      read() {
+        try {
+          const raw = window.localStorage.getItem(this.key())
+          const list = raw === null ? [] : JSON.parse(raw)
+          return Array.isArray(list) ? list : []
+        } catch { return [] }
+      },
+      has(id) { return this.read().includes(id) },
+      add(id) {
+        try {
+          const list = this.read()
+          if (list.includes(id)) return
+          list.push(id)
+          window.localStorage.setItem(this.key(), JSON.stringify(list))
+        } catch { /* storage full or denied */ }
+      },
+      remove(id) {
+        try {
+          const list = this.read().filter(entry => entry !== id)
+          window.localStorage.setItem(this.key(), JSON.stringify(list))
+        } catch { /* storage full or denied */ }
+      },
+    }
 
     function summariseRow(row) {
       const where = row.annotation.kind === 'region'
@@ -2468,6 +2497,10 @@ window.__ModuleLoader__.load({
 
     function Dock(props) {
       const { inputActions, useInput } = props
+      useEffect(() => {
+        if (!inputActions) return
+        report('dock inputActions: ' + Object.keys(inputActions).join(','))
+      }, [inputActions])
       const sessionId = props.sessionId ?? props.session?.id ?? ''
       if (sessionId) lastSessionId = sessionId
       useEffect(() => {
@@ -2537,8 +2570,8 @@ window.__ModuleLoader__.load({
         if (!insertOn) return
         for (const row of pending) {
           const id = row.annotation.id
-          if (insertedBlocks.has(id)) continue
           const block = commentBlock(row.annotation)
+          if (insertedBlocks.has(id)) continue
           if (draft.includes(block)) { insertedBlocks.add(id); continue }
           insertedBlocks.add(id)
           const actionsApi = inputActions ?? inputActionsFor(sessionId)
@@ -2546,11 +2579,31 @@ window.__ModuleLoader__.load({
         }
       }, [pending.length])
 
+      // Self-heal duplicated blocks: a second copy of the same quote can only
+      // be an accident (two dock instances inserting at once), never intent.
+      useEffect(() => {
+        const actionsApi = inputActions ?? inputActionsFor(sessionId)
+        if (!actionsApi || typeof actionsApi.setDraft !== 'function') return
+        let next = draft
+        for (const row of pending) {
+          const block = commentBlock(row.annotation)
+          const first = next.indexOf(block)
+          if (first < 0) continue
+          next = next.slice(0, first + block.length) + next.slice(first + block.length).split(block).join('')
+        }
+        if (next !== draft) actionsApi.setDraft(next)
+      }, [draft, pending.length])
+
       const showPending = pending.length > 0 && !hidden
       const delivery = store.lastDelivery
       const receipt = delivery && typeof delivery.at === 'string'
         ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
         : '批注视图'
+      useEffect(() => {
+        const api = inputActions ?? inputActionsFor(sessionId)
+        if (api) report('inputActions keys: ' + Object.keys(api).join(','))
+      }, [sessionId])
+
       const insertOne = (row) => {
         const id = row.annotation.id
         if (insertedBlocks.has(id)) return
@@ -2561,15 +2614,13 @@ window.__ModuleLoader__.load({
         const actionsApi = inputActions ?? inputActionsFor(sessionId)
         if (actionsApi) actionsApi.insertQuote(block)
       }
+      // The composer API can append a quote but not remove one. "Off" therefore
+      // only stops future insertions; a block already in the input is the
+      // user's to delete. Clearing the guard here is what kept duplicating.
       const removeRows = (rows) => {
-        const actionsApi = inputActions ?? inputActionsFor(sessionId)
-        if (!actionsApi || typeof actionsApi.setDraft !== 'function') return
-        let nextDraft = draft
         for (const row of rows) {
-          insertedBlocks.delete(row.annotation.id)
-          nextDraft = nextDraft.split(commentBlock(row.annotation)).join('')
+          if (!draft.includes(commentBlock(row.annotation))) insertedBlocks.remove(row.annotation.id)
         }
-        actionsApi.setDraft(nextDraft)
       }
       const toggleRow = (row) => {
         const id = row.annotation.id
@@ -2640,14 +2691,14 @@ window.__ModuleLoader__.load({
           title: expanded ? T.hideList : `${T.showList} (${pending.length})`,
           style: {
             background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit',
-            opacity: 0.8, padding: '1px 8px', fontSize: 15, lineHeight: '20px', fontWeight: 700,
+            opacity: 0.55, padding: '1px 7px', fontSize: 13, lineHeight: '18px', fontWeight: 500,
           },
           onClick: () => {
             const next = !expanded
             setExpanded(next)
             if (next) setChosen(new Set(pending.map(row => row.annotation.id)))
           },
-        }, expanded ? '▼' : '▶')
+        }, expanded ? 'v' : '>')
         : null,
       iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()),
       showPending && expanded
