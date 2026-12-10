@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "文档批注",
-    "description": "在右侧栏看稿时选中文字即可引用（复制）或就地留下批注；agent 通过 annotations 工具读取并逐条解决。",
+    "description": "在右侧栏打开 Markdown、PDF、Word、PPT、Excel、CSV/TSV、纯文本或图片：选中文字或框选区域即可引用/批注；批注随下一条消息交给 agent，agent 用 annotations 工具读取、回复与归档。",
     "detail": "docs/DETAIL.md"
   },
   "quote": "引用",

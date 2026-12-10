@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Document annotations",
-    "description": "Quote (copy) a passage or leave an inline comment on a Markdown draft from the right sidebar; the annotations tool lets the agent read and resolve them.",
+    "description": "Open Markdown, PDF, Word, PowerPoint, Excel, CSV/TSV, plain text or images in the right sidebar: quote a passage or drag a region to comment, and the annotations ride your next message while the agent reads and resolves them through the annotations tool.",
     "detail": "docs/DETAIL.md"
   },
   "quote": "Quote",

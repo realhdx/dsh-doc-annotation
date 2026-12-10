@@ -23,7 +23,12 @@ window.__ModuleLoader__.load({
     const TAB_ID = `${PKG}/annotations`
 
     /** UI copy (Chinese first; the locale files carry the same strings for the plugin page). */
-    const T = {
+    /**
+     * UI copy. English is the default; Chinese is used only when the DSH UI
+     * language or the system locale is Chinese. The label table below is the
+     * source for both, so a missing key can never leak an undefined label.
+     */
+    const ZH = {
       quote: '引用',
       comment: '批注',
       save: '保存',
@@ -72,6 +77,74 @@ window.__ModuleLoader__.load({
       openActive: '打开当前预览的文档',
       pathHint: '输入工作区内的文件路径（例如 稿件.md 或 paper/稿件.md），或先在内置预览里打开文件再点「打开当前预览的文档」。',
     }
+
+    const EN = {
+      quote: 'Quote',
+      comment: 'Comment',
+      save: 'Save',
+      cancel: 'Cancel',
+      tab: 'Annotations',
+      empty: 'No annotations yet. Select text in the Markdown preview to add one.',
+      pending: (n) => `${n} annotation${n === 1 ? '' : 's'} will go out with the next message`,
+      view: 'View',
+      skip: 'Not this time',
+      insertOn: 'Insert annotations',
+      insertOff: 'Not this time',
+      insertHintOn: 'Annotations go out with the next message',
+      insertHintOff: 'Not this time — annotations stay as drafts',
+      showList: 'Show list',
+      hideList: 'Hide list',
+      applyChosen: 'Apply selection',
+      resolve: 'Resolve',
+      unresolve: 'Unresolve',
+      archive: 'Archive',
+      edit: 'Edit',
+      close: 'Close',
+      reply: 'Reply',
+      continueDiscussion: 'Continue discussion',
+      showArchived: 'Show archived',
+      groupByFile: 'Group by file',
+      hideArchived: 'Hide archived',
+      saveHint: 'Enter saves · Shift+Enter adds a line',
+      replyHint: 'Enter replies · Shift+Enter adds a line',
+      replyPlaceholder: 'Continue the discussion…',
+      remove: 'Delete',
+      annotatedView: 'Annotated view',
+      switchHint: 'Switch back to the built-in preview from the view menu in the toolbar.',
+      placeholder: 'What should change here…',
+      statusDraft: 'draft',
+      statusSent: 'sent',
+      statusResolved: 'resolved',
+      statusStale: 'text changed',
+      statusArchived: 'archived',
+      tlCreated: 'created',
+      tlSent: 'first sent',
+      tlResolved: 'resolved',
+      tlArchived: 'archived',
+      timeline: 'Timeline',
+      switchFile: 'Switch file',
+      open: 'Open',
+      openActive: 'Open the document in the current preview',
+      pathHint: 'Type a file path inside the workspace (for example draft.md or paper/draft.md), or open the file in the built-in preview first and use "Open the document in the current preview".',
+    }
+
+    /** Chinese only when DSH or the system locale speaks Chinese; English otherwise. */
+    function prefersChinese() {
+      const html = String(document?.documentElement?.lang ?? '').toLowerCase()
+      if (html !== '') return html.startsWith('zh')
+      const langs = navigator?.languages ?? [navigator?.language ?? '']
+      return langs.some(lang => String(lang).toLowerCase().startsWith('zh'))
+    }
+
+    let languageIsChinese = prefersChinese()
+
+    const T = new Proxy({}, {
+      get(_target, key) {
+        const dict = languageIsChinese ? ZH : EN
+        const value = dict[key] ?? ZH[key]
+        return value === undefined ? String(key) : value
+      },
+    })
 
     /**
      * Theme-aware palette.
@@ -2816,7 +2889,20 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles'],
       apply(ctx) {
-        /** Open the annotated document tab for one file address. */
+        // DSH writes the active UI language to <html lang>, so watching that
+        // attribute keeps our copy in step with language switches without a reload.
+        ctx.effect(() => {
+          if (typeof MutationObserver !== 'function' || !document?.documentElement) return undefined
+          const observer = new MutationObserver(() => {
+            const next = prefersChinese()
+            if (next === languageIsChinese) return
+            languageIsChinese = next
+            try { emit('*') } catch { /* store not ready yet */ }
+          })
+          observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+          return () => observer.disconnect()
+        }, 'doc-annotation: language watcher')
+
         const showDocument = (address, focusId) => {
           openView(address, focusId)
           try { ctx.sidebarRight.openTab('annotated') } catch { /* sidebar not mounted */ }
@@ -2925,6 +3011,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
 
 
