@@ -136,11 +136,14 @@ window.__ModuleLoader__.load({
       return langs.some(lang => String(lang).toLowerCase().startsWith('zh'))
     }
 
-    let languageIsChinese = prefersChinese()
+    /** Pick the string for the active UI language. */
+    const L = (zh, en) => (prefersChinese() ? zh : en)
 
+    // Resolved on every access: a cached flag left parts of the UI in the old
+    // language when the host switched while a component was already mounted.
     const T = new Proxy({}, {
       get(_target, key) {
-        const dict = languageIsChinese ? ZH : EN
+        const dict = prefersChinese() ? ZH : EN
         const value = dict[key] ?? ZH[key]
         return value === undefined ? String(key) : value
       },
@@ -2656,8 +2659,8 @@ window.__ModuleLoader__.load({
       const showPending = pending.length > 0 && !hidden
       const delivery = store.lastDelivery
       const receipt = delivery && typeof delivery.at === 'string'
-        ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
-        : '批注视图'
+        ? L(`上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`, `Previous message carried ${delivery.count} annotation(s) · ${delivery.at.slice(11, 16)}`)
+        : T.annotatedView
 
       // Insertion happens once, at save time, in the annotation view
       // (`props.onComment`). The dock must never insert: doing it here as well
@@ -2890,13 +2893,11 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles'],
       apply(ctx) {
         // DSH writes the active UI language to <html lang>, so watching that
-        // attribute keeps our copy in step with language switches without a reload.
+        // attribute keeps our copy in step with language switches without a
+        // reload: every label resolves the language when it renders.
         ctx.effect(() => {
           if (typeof MutationObserver !== 'function' || !document?.documentElement) return undefined
           const observer = new MutationObserver(() => {
-            const next = prefersChinese()
-            if (next === languageIsChinese) return
-            languageIsChinese = next
             try { emit('*') } catch { /* store not ready yet */ }
           })
           observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
