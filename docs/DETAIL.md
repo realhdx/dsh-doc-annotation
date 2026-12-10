@@ -340,3 +340,28 @@ Word/PDF/图片与 Markdown 复用同一个浮层（`position: fixed`，由选�
 1. `ignoreClick` 只在拖拽后的尾随 click 上生效，**400ms 后自动释放**——原实现只在被消费时清零，一次落空就会永久吞掉后续点击
 2. 页面/图片内部的空白点击 → `onDismissStrip()` + 清草稿 + 关面板
 3. `document` 捕获阶段监听 `pointerdown`：不在 `[data-annotation-bubble]`（浮条与输入框）也不在 `[data-annotation-page]`（页面/图片）上的按下，一律 `setPopover(null)`
+
+## 2026-12-10 22:2x 交互收口（按实测逐条修复）
+
+这一轮全部由日志/截图确认后修复，不再是并行改多处：
+
+1. **文字选不中**：已保存的批注框（`position:absolute` 覆盖在文字层上）没有 `pointer-events:none`，`elementFromPoint` 命中框而不是文字 span，按下被判成“空白拖动”并 `preventDefault()`，于是无法选中。改为 `pointerEvents:'none'` 后文字可选中。
+2. **选中后不出浮条 / 点框无反应**：`PdfPane` 里 `ignoreClick` 的声明被我误删，`pointerup` 与 `onClick` 一进入就抛 `ReferenceError`。补回声明后两条链路同时恢复。
+3. **框选后输入框自动弹出**：输入框渲染条件缺 `composing` 门控，只要有草稿就出现。改为 `composing && draft && !draft.dragging`，`registerCompose` 时才置 `composing=true`。
+4. **框选只出现虚线框、浮条闪没**：区域分支在 `onSelectRegion()` 之后直接 `return`，没有设置尾随 click 的守卫，导致拖完那次 `click` 被页面当作空白点击收起浮条。
+5. **区域批注保存报 `quote must be a non-empty string`**：浮条只把 `kind==='page'` 送到页面输入框，`region` 落到 md 的 compose 面板，载荷缺 `kind/page/rect`，服务端按文字批注校验。改为 `page | region` 都走页面视图输入框。
+6. **图片点空白不收条**：图片元素只覆盖自身像素，周围画布空白没有处理器；且 `frameAt` 在 `pointerdown` 就刷新，尾随 click 永远被吞。改为“仅在真正出框时记录时间戳”，并给图片面板根节点加收条（排除图片内与浮条内）。
+7. **在文字上无法框选**：从文字起手拖动默认选中文字；新增 `Alt` 强制框选（`!event.altKey` 才判定为文字拖动）。
+
+守卫统一用时间戳（`frameAt`），不再用布尔量 + `setTimeout` 复位，避免“一次落空后永久吞点击”。
+
+### 图片点空白收条（2026-12-10 实测确认）
+
+`ImagePane` 的 `boxRef` 只在 `pointermove` 里更新，按下时没有清空。于是单击空白时 `pointerup` 读到的是**上一次拖框留下的矩形**，被当成新框，浮条因此不会消失——表现为“点空白不消失”。
+
+修复：`onPointerDown` 里 `boxRef.current = null`，单击必然走“几何过小 → 收条”分支。
+
+验证方式（可复现）：把窗口最大化，用带 DPI 感知的截图（`SetProcessDPIAware` + `CopyFromScreen`，否则只能截到 1440×900 的缩略区域，看不到右栏）：
+1. 在图片上拖框 → 出现虚线框 + 「引用 / 批注」
+2. 点图片内部空白 → 框与浮条一起消失
+3. 再拖一次 → 正常出条，再点 → 再次消失

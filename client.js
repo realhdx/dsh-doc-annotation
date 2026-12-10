@@ -520,6 +520,7 @@ window.__ModuleLoader__.load({
       const pdfjsModule = useRef(null)
       const boxes = props.annotations.filter(annotation => annotation.kind === 'region' && annotation.status !== 'archived')
       const dragRef = useRef(null)
+      const swallowClick = useRef(false)
 
       useEffect(() => {
         let cancelled = false
@@ -614,6 +615,8 @@ window.__ModuleLoader__.load({
                 layer.appendChild(span)
               }
             } catch { /* one page failing should not break the rest */ }
+              const built = layer.querySelectorAll('span')
+              const first = built.length > 0 ? built[0].getBoundingClientRect() : null
           }
         })()
         return () => { cancelled = true }
@@ -626,10 +629,14 @@ window.__ModuleLoader__.load({
           if (chosen === null) return
           setDraft({ ...chosen, dragging: false, note: '', quote: chosen.quote ?? '' })
           setComposing(true)
+          setComposing(true)
         })
       }, [])
 
       const onPointerDown = (page) => (event) => {
+        // A new gesture starts clean: the trailing click of the previous one
+        // has already been swallowed by its own handler.
+        swallowClick.current = false
         // Pressing inside the composer bubble must not start a page drag:
         // the zero-size drag would clear the draft on pointerup.
         if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
@@ -641,7 +648,9 @@ window.__ModuleLoader__.load({
         // Use the element under the cursor: over a text span the browser starts
         // selecting words, anywhere else the gesture is a region frame.
         const under = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(event.clientX, event.clientY) : null
-        const startedOnText = under !== null && typeof under.closest === 'function' && under.closest('[data-pdf-text] span') !== null
+        // Alt forces a frame even when the press lands on text: dragging over
+        // words otherwise always starts a selection instead.
+        const startedOnText = !event.altKey && under !== null && typeof under.closest === 'function' && under.closest('[data-pdf-text] span') !== null
         dragOnText.current = startedOnText
         if (startedOnText) {
           // Text drags must not draw a region preview: the browser is
@@ -703,22 +712,21 @@ window.__ModuleLoader__.load({
             }
           }
         }
-        // Branch on where the gesture started, not on whether a stray selection
-        // exists: a blank-area drag must stay a region even if the browser
-        // picked up some text on the way.
-        if (dragOnText.current) {
-          if (quote !== '') {
-            ignoreClick.current = true
-        // Release the guard after the trailing click, so a later real
-        // click on empty space can dismiss the strip.
-        setTimeout(() => { ignoreClick.current = false }, 400)
-            onTextSelect(page)(event)
-          } else {
-            setDraft(null)
-          }
+        // A press that started on text but produced no selection is a frame,
+        // not a dead gesture: fall through to the region path.
+        // A press that started on text but produced no selection is a frame,
+        // not a dead gesture: fall through to the region path.
+        if (dragOnText.current && quote !== '') {
+        swallowClick.current = true
+        // Fallback: if the trailing click lands on the strip instead of the
+        // page, the flag would otherwise stay set and eat the next click.
+        setTimeout(() => { swallowClick.current = false }, 500)
+          onTextSelect(page)(event)
           return
         }
-        if (geometry === null || geometry.w < 0.008 || geometry.h < 0.008) {
+        if (geometry === null || (geometry.w < 0.008 && geometry.h < 0.008)) {
+          // A click (not a drag) is the request to close the strip.
+          props.onDismissStrip?.()
           setDraft(null)
           return
         }
@@ -726,6 +734,12 @@ window.__ModuleLoader__.load({
         // A framed region gets the same 引用/批注 strip as a text pick:
         // quoting an area without commenting is a valid use.
         pageSelection.current = { page, ...geometry, quote: '' }
+        // Swallow the click that ends this drag, otherwise the page handler
+        // treats it as a blank click and closes the strip we just opened.
+        swallowClick.current = true
+        // Fallback: if the trailing click lands on the strip instead of the
+        // page, the flag would otherwise stay set and eat the next click.
+        setTimeout(() => { swallowClick.current = false }, 500)
         if (props.onSelectRegion) {
           const bounds = host.getBoundingClientRect()
           props.onSelectRegion({
@@ -740,10 +754,10 @@ window.__ModuleLoader__.load({
           setComposing(false)
           return
         }
-        ignoreClick.current = true
-        // Release the guard after the trailing click, so a later real
-        // click on empty space can dismiss the strip.
-        setTimeout(() => { ignoreClick.current = false }, 400)
+        swallowClick.current = true
+        // Fallback: if the trailing click lands on the strip instead of the
+        // page, the flag would otherwise stay set and eat the next click.
+        setTimeout(() => { swallowClick.current = false }, 500)
         setDraft({ page, ...geometry, dragging: false, note: '', quote: '' })
       }
 
@@ -879,8 +893,8 @@ window.__ModuleLoader__.load({
           '选中文字即可批注；在空白处拖动可直接框选'),
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
         pages.map((page) => h('div', {
-          key: page,
           'data-annotation-page': '1',
+          key: page,
           style: { position: 'relative', margin: '0 auto', maxWidth: 820, background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
           onPointerDown: onPointerDown(page),
           onPointerMove,
@@ -888,7 +902,7 @@ window.__ModuleLoader__.load({
           onClick: (event) => {
             // A click follows pointerup; with a live selection it must not
             // wipe the draft the selection just created.
-            if (ignoreClick.current) { ignoreClick.current = false; return }
+              if (swallowClick.current) { swallowClick.current = false; return }
             // Clicks inside the composer bubble belong to the form, not the page.
             if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
             const live = window.getSelection()
@@ -905,7 +919,6 @@ window.__ModuleLoader__.load({
               && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
             if (hit !== undefined) { props.onOpen?.(hit); return }
             // A blank click also dismisses the 引用/批注 strip.
-            props.onDismissStrip?.()
             // Nothing hit: drop the draft and the open panel so the
             // next annotation starts from a clean slate.
             setDraft(null)
@@ -929,6 +942,7 @@ window.__ModuleLoader__.load({
             height: `${annotation.rect.h * 100}%`,
             // Word/PDF text annotations read as a highlight; a framed region
             // keeps the red box so the two are told apart at a glance.
+            pointerEvents: 'none',
             ...(String(annotation.quote ?? '') !== ''
               ? { border: 'none', background: 'rgba(255,214,0,0.42)', borderRadius: 2 }
               : { border: '2px solid rgba(214,48,86,0.85)', background: 'rgba(214,48,86,0.12)' }),
@@ -959,7 +973,7 @@ window.__ModuleLoader__.load({
           ? h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.6 } }, `共 ${status.count} 页`)
           : null,
         ),
-        draft && !draft.dragging
+        composing && draft && !draft.dragging
           ? h('div', {
             'data-annotation-bubble': '1',
             style: {
@@ -1240,7 +1254,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const origin = useRef(null)
       const boxRef = useRef(null)
-      const ignoreClick = useRef(false)
+      const swallowClick = useRef(false)
 
       // The parent strip asks for the composer through this.
       useEffect(() => {
@@ -1263,14 +1277,16 @@ window.__ModuleLoader__.load({
       }
 
       const onPointerDown = (event) => {
+        // A new gesture starts clean: the trailing click of the previous one
+        // has already been swallowed by its own handler.
+        swallowClick.current = false
         if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
         const start = point(event)
         if (start === null) return
+        // A new press starts with no box: keeping the previous one made a
+        // plain click re-create the last frame instead of dismissing it.
+        boxRef.current = null
         origin.current = start
-        ignoreClick.current = true
-        // Release the guard after the trailing click, so a later real
-        // click on empty space can dismiss the strip.
-        setTimeout(() => { ignoreClick.current = false }, 400)
         setDraft({ x: start.x, y: start.y, w: 0, h: 0, dragging: true })
         setError('')
       }
@@ -1296,8 +1312,16 @@ window.__ModuleLoader__.load({
         const box = boxRef.current
         if (box === null || box.w < 0.01 || box.h < 0.01) {
           setDraft(null)
+          // A click (no frame) closes the strip opened by the previous one.
+          props.onDismissStrip?.()
           return
         }
+        // Only a real frame swallows the trailing click: a plain click must
+        // reach the page handler so it can dismiss the strip.
+        swallowClick.current = true
+        // Fallback: if the trailing click lands on the strip instead of the
+        // page, the flag would otherwise stay set and eat the next click.
+        setTimeout(() => { swallowClick.current = false }, 500)
         // Keep the frame, then let the parent show the 引用/批注 strip next to
         // the framed area (not in the middle of the window).
         setDraft({ ...box, dragging: false })
@@ -1349,18 +1373,29 @@ window.__ModuleLoader__.load({
 
       const dirty = composing && draft !== null && !draft.dragging
 
-      return h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 10 } },
+      // Clicking the pane background around the image must also close the strip:
+      // the image element itself only covers its own pixels.
+      return h('div', {
+        style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 10 },
+        onClick: (event) => {
+              if (swallowClick.current) { swallowClick.current = false; return }
+          const target = event.target
+          if (target && typeof target.closest === 'function' && target.closest('[data-annotation-page]') !== null) return
+          if (target && typeof target.closest === 'function' && target.closest('[data-annotation-bubble]') !== null) return
+          setDraft(null)
+        },
+      },
         h('div', { style: { fontSize: 12, opacity: 0.7 } }, '图片没有可选文字：直接拖框标注区域'),
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
         h('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' } },
           h('div', {
-            style: { position: 'relative', margin: '0 auto', maxWidth: 900, lineHeight: 0, boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
             'data-annotation-page': '1',
+            style: { position: 'relative', margin: '0 auto', maxWidth: 900, lineHeight: 0, boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
             onPointerDown,
             onPointerMove,
             onPointerUp,
             onClick: (event) => {
-            if (ignoreClick.current) { ignoreClick.current = false; return }
+              if (swallowClick.current) { swallowClick.current = false; return }
               if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
               const bounds = event.currentTarget.getBoundingClientRect()
               const x = (event.clientX - bounds.left) / bounds.width
@@ -1369,7 +1404,6 @@ window.__ModuleLoader__.load({
                 && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
               if (hit !== undefined) { props.onOpen?.(hit); return }
             // A blank click also dismisses the 引用/批注 strip.
-            props.onDismissStrip?.()
               setDraft(null)
               props.onClose?.()
             },
@@ -1710,21 +1744,6 @@ window.__ModuleLoader__.load({
         await refresh()
       }, [path])
 
-      // Catch-all dismissal: any press outside the strip and outside a page
-      // closes it, wherever it lands in the window.
-      useEffect(() => {
-        if (!popover) return undefined
-        const onDown = (event) => {
-          const target = event.target
-          if (!target || typeof target.closest !== 'function') return
-          if (target.closest('[data-annotation-bubble]') !== null) return
-          if (target.closest('[data-annotation-page]') !== null) return
-          setPopover(null)
-        }
-        document.addEventListener('pointerdown', onDown, true)
-        return () => document.removeEventListener('pointerdown', onDown, true)
-      }, [popover])
-
       const popoverNode = popover
         ? h('div', {
           key: 'popover',
@@ -1735,16 +1754,15 @@ window.__ModuleLoader__.load({
             border: '1px solid ' + C.border,
             boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
           },
-          'data-annotation-bubble': '1',
+          onMouseDown: (event) => event.preventDefault(),
         },
-          // Clicks inside the strip belong to the buttons, not the page.
         h('button', { type: 'button', style: buttonStyle, onClick: quoteSelection }, T.quote),
         h('button', {
           key: 'comment',
           type: 'button',
           style: buttonStyle,
           onClick: () => {
-            if (popover.kind === 'page') {
+            if (popover.kind === 'page' || popover.kind === 'region') {
               // Word/PDF: the page view owns the rect, it only needed the cue.
               pageCompose.current?.()
               setPopover(null)
@@ -1932,9 +1950,10 @@ window.__ModuleLoader__.load({
         key: 'scroll',
         ref: (element) => { rootRef.current = element; props.scrollportRef?.(element) },
         style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative', padding: '18px 22px 24px', fontSize: 15, lineHeight: 1.7, display: 'flex', flexDirection: 'column' },
-        // Clicking the empty area around a page (or around an image) also
-        // dismisses the 引用/批注 strip.
-        onClick: (event) => {
+        // Clicks on the pane background (beside a page or an image) close the
+        // Clicks on the pane background (beside a page or an image) close the
+        // strip. pointerup, not click: the page handlers never see these.
+        onPointerUp: (event) => {
           const target = event.target
           if (!target || typeof target.closest !== 'function') return
           if (target.closest('[data-annotation-page]') !== null) return

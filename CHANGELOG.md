@@ -1,5 +1,6 @@
 ## 0.2.0 (in progress)
 
+- 修复图片视图点空白不收条：`boxRef` 在按下时未清空，单击复用了上一次的框；现每次按下重置，单击即收条（已实测：拖框出条 → 点空白框与浮条一起消失）。
 - 引用/批注浮动条统一到 Word/PDF/图片：框选后保留框线并出条，点「引用」插区域引用块、点「批注」在底部展开输入框、点空白收条。
 - 格式覆盖：pptx/xlsx 走 Office→PDF 已验证；txt/csv/md/代码改为 UTF-8 直读（修掉 500）；新增 png/jpg/webp/gif/bmp 图片框选；批注所在页自动加载。
 - 文字批注的框只标选区起点那一行（此前取所有行并集，稍带过下一行就变成多行高的大框）。
@@ -58,6 +59,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 
