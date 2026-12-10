@@ -2316,7 +2316,11 @@ window.__ModuleLoader__.load({
       },
       iconButton('switch-file', T.switchFile, () => props.onClear?.()),
       iconButton('annotations', `${T.tab} (${annotations.length})`, () => props.onOpenAnnotations?.(), String(annotations.length))),
-      h('div', { key: 'doc', style: { maxWidth: 900, margin: '0 auto', height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' } }, body)),
+      h('div', {
+        key: 'doc',
+        'data-annotation-doc': props.pathOverride || pathOf(address),
+        style: { maxWidth: 900, margin: '0 auto', height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' },
+      }, body)),
       panelNode,
       popoverNode)
     }
@@ -2599,7 +2603,16 @@ window.__ModuleLoader__.load({
     function Dock(props) {
       const { inputActions, useInput } = props
       const sessionId = props.sessionId ?? props.session?.id ?? ''
-      if (sessionId) lastSessionId = sessionId
+      if (sessionId) {
+        // The annotated view's address is module-level so the dock and the guide
+        // entry can open it. Crossing into another Session must not carry the
+        // previous document over: the panes of the two Sessions are separate.
+        if (lastSessionId !== '' && lastSessionId !== sessionId) {
+          view.address = ''
+          view.focusId = ''
+        }
+        lastSessionId = sessionId
+      }
       useEffect(() => {
         if (!sessionId || !inputActions) return undefined
         actionsBySession.set(sessionId, inputActions)
@@ -2796,6 +2809,9 @@ window.__ModuleLoader__.load({
       // whatever file happened to be open last: prefer a pending annotation,
       // then the most recently annotated file.
       useEffect(() => {
+        // A tab that already shows a file keeps it; only the entry page picks
+        // the document to show.
+        if (props.resourceAddress) return
         const rows = allAnnotations().filter(row => (row.annotation.address ?? '') !== '')
         const pending = rows.find(row => row.annotation.status === 'draft')
         const newest = rows
@@ -2806,7 +2822,10 @@ window.__ModuleLoader__.load({
         if (target.annotation.address === view.address) return
         openView(target.annotation.address)
       }, [])
-      const address = view.address
+      // A resource tab carries its own address in the slot props; only the
+      // entry page (opened by kind) falls back to the module-level view state.
+      // Using view.address here made every open tab show the same document.
+      const address = props.resourceAddress ?? view.address
       const [typed, setTyped] = useState('')
       const [state, setState] = useState({ status: 'idle', text: '', error: '' })
       useEffect(() => {

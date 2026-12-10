@@ -1,3 +1,8 @@
+## 0.2.3 (2026-12-11)
+
+- 修复：同时打开多个文件时，所有标签显示同一份文档。`DocPane` 之前读全局地址 `view.address`，现在每个标签用自己的 `resourceAddress`；入口页（无地址）才回退到全局视图状态。
+- 切换会话时清空批注视图的全局地址，避免上一个会话的文档残留在新会话的标签里。
+- 批注视图根节点新增 `data-annotation-doc="<路径>"`，便于核对「标签 ↔ 文件」对应关系。
 ## 0.2.2 (2026-12-11)
 
 - 受支持的格式（md/txt/csv/tsv/pdf/doc/docx/odt/rtf/pptx/xlsx/图片）在侧栏解析器里以 `extension` 优先级注册：**点开文件直接进批注视图**，不再先落到只读的内置预览；内置预览仍可从文件头的查看器下拉选择。
@@ -81,5 +86,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
+
 
 
