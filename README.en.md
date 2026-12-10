@@ -8,7 +8,7 @@ The problem is not new: paper had already **written the answer in the margin**. 
 
 dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
-The answer it offers to that opening question is a small one: **the pen goes back in your hand**, and the errands go to the tool. It is a DSH plugin bundle (a host module and a client module), version `0.1.1`.
+It is a DSH plugin bundle (a host module and a client module), version `0.1.1`. **The pen goes back in your hand**; the errands go to the tool.
 
 ## Overview
 
@@ -81,4 +81,5 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
