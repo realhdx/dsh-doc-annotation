@@ -297,3 +297,24 @@ rect {x:0.1472, y:0.1175, w:0.1381, h:0.0234}
 ```
 
 `h=0.0234` 正好是一行的高度（约页高的 2.3%），框只覆盖被选中的那一行。
+
+## 格式覆盖（2026-12-10 实测）
+
+| 格式 | 路由 | 实测 |
+|---|---|---|
+| docx / odt | `/text`（自带 ZIP 解析） | 200 |
+| pptx / xlsx / doc / ppt / xls | `/pdf`（officeKit 转 PDF，前端 pdf.js） | 200，`%PDF` |
+| pdf | `/file`（pdf.js） | 200 |
+| txt / csv / md / 代码 | `/text`（直接 UTF-8 读取） | 200 |
+| png / jpg / jpeg / webp / gif / bmp | `/file` + 客户端 `ImagePane`（只能框选） | 200 |
+
+修复记录：
+
+- `extractDocumentText` 曾把 txt/csv 也交给 officeKit，报 `Unsupported conversion: txt → txt`（500）；现按 UTF-8 直读
+- 图片此前被当作文本解码；现 `formatOf` 增加 `image`，客户端用 `ImagePane` 只做区域框选
+
+## 多页与定位
+
+- 批注的 `page` 字段按页存储（实测第 2、3 页各存一条，读回 `page 2` / `page 3`）
+- 页面视图原只渲染已加载页（初始仅第 1 页），因此第 2/3 页的框不显示；现按“最远批注页”自动加载：
+  `setPages(...Array.from({length: farthest}))`

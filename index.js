@@ -26,6 +26,9 @@ const MAX_SERVE_BYTES = 64 * 1024 * 1024
 /** Extensions whose pages the host renders itself through the Office kit. */
 const OFFICE_EXTENSIONS = new Set(['doc', 'docx', 'odt', 'rtf', 'ppt', 'pptx', 'xls', 'xlsx'])
 
+/** Raster formats that can only be framed, never selected as text. */
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
+
 /** Page images cached per document version. */
 const MAX_CACHED_PAGES = 240
 
@@ -47,6 +50,7 @@ function extensionOf(target) {
 function formatOf(extension) {
   if (OFFICE_EXTENSIONS.has(extension)) return 'office'
   if (extension === 'pdf') return 'pdf'
+  if (IMAGE_EXTENSIONS.has(extension)) return 'image'
   return 'text'
 }
 
@@ -781,6 +785,11 @@ async function trimPdfCache(directory) {
 async function extractDocumentText(ctx, target) {
   const extension = extensionOf(target)
   const bytes = await readFile(target)
+  // Plain text, CSV, Markdown and code are already their own text: reading
+  // them as UTF-8 is both faster and lossless.
+  if (!OFFICE_EXTENSIONS.has(extension) && extension !== 'pdf') {
+    return bytes.toString('utf8')
+  }
   if (extension === 'docx') {
     const part = await readZipEntry(bytes, 'word/document.xml')
     if (part === undefined) throw new Error('word/document.xml not found in the archive')
@@ -848,8 +857,9 @@ function renderList(files, status) {
  * @param text - the committed user message text.
  * @returns the number of annotations settled.
  */
-async function settleQuotedAnnotations(settings, text) {
+async function settleQuotedAnnotations(settings, text, tag) {
   const ids = [...text.matchAll(/## User Comment · (an_[A-Za-z0-9-]+)/g)].map(match => match[1])
+  await logInjection(settings, 'settle tag=' + String(tag || 'unknown') + ' ids=' + ids.join(','))
   if (ids.length === 0) return 0
   const store = await readStore(settings)
   let settled = 0
@@ -880,6 +890,15 @@ async function settleQuotedAnnotations(settings, text) {
  * @param count - how many annotations were delivered.
  * @param mode - 'context' or 'message'.
  */
+async function logInjection(settings, message) {
+  try {
+    const directory = storeDirectory(settings)
+    await mkdir(directory, { recursive: true })
+    const { appendFile } = await import('node:fs/promises')
+    await appendFile(join(directory, 'injection.log'), new Date().toISOString() + ' ' + message + '\n', 'utf8')
+  } catch { /* logging is best effort */ }
+}
+
 async function recordDelivery(settings, drafts, mode, text) {
   const list = Array.isArray(drafts) ? drafts : []
   if (list.length === 0) return
@@ -993,7 +1012,7 @@ async function sendDraftAnnotations(ctx, settings, sessionId) {
     if (result?.accepted !== true) {
       return { error: `prompt rejected: ${JSON.stringify(result ?? null).slice(0, 200)}` }
     }
-    await settleQuotedAnnotations(settings, text)
+  await settleQuotedAnnotations(settings, text, 'send')
     await recordDelivery(settings, drafts, 'message', attachment)
     return { sent: drafts.length }
   } catch (error) {
@@ -1484,7 +1503,7 @@ export function apply(ctx, config) {
     // A message that already carries our blocks is the explicit send path:
     // settle what it quotes and stop, so nothing is delivered twice.
     if (text.includes('## User Comment')) {
-      void settleQuotedAnnotations(settings, text).catch(() => { /* a later message retries */ })
+      void settleQuotedAnnotations(settings, text, 'session-event').catch(() => { /* a later message retries */ })
       return
     }
     if (settings.attachMode !== 'message') return
@@ -1507,20 +1526,24 @@ export function apply(ctx, config) {
           content: [{ type: 'text', text: attachment }],
           mode: 'queue',
         }, AbortSignal.timeout(15000))
-        await settleQuotedAnnotations(settings, attachment)
+        await logInjection(settings, 'message mode ids=' + drafts.map(row => row.annotation.id).join(','))
+        await settleQuotedAnnotations(settings, attachment, 'send-draft')
         await recordDelivery(settings, drafts, 'message', attachment)
       } catch { /* keep them draft; the next user message retries */ }
     })()
-  }), 'doc-annotation: deliver pending annotations (message mode)')
-
-  // `context` mode (default): the pending annotations join the turn as extra
-  // material at its first step, the way Antigravity's comments ride along with
+  }))
+  // Attach pending annotations as context on the step that carries
   // the message being sent. They never become a second chat bubble.
   ctx.effect(() => ctx.on('agent/created', ({ agent }) => {
     if (agent?.session?.header?.origin === 'subagent') return
     const disposer = agent.ctx.on('agent/pre-step', async ({ signal, step }, next) => {
       const decision = await next()
       if (decision.kind === 'reject' || signal.aborted) return decision
+      // Only step 1 reliably carries an added message; attaching later made
+      // DSH drop it while settle still marked it sent.
+      // Delivery rides the composer block (same as the Markdown view), so
+      // the pre-step attachment is disabled to avoid delivering twice.
+      return decision
       if (step !== 1) return decision
       if (settings.attachMode === 'message') return decision
       if (!Array.isArray(decision.messages)) return decision
@@ -1528,32 +1551,20 @@ export function apply(ctx, config) {
         const drafts = await collectDrafts(settings)
         if (drafts.length === 0) return decision
         const attachment = attachmentText(drafts)
-        // Append to the user's own message instead of adding a second message:
-        // the annotations should read as the tail of what the user just sent,
-        // not as a separate turn.
-        const messages = [...decision.messages]
-        const targetIndex = messages.findLastIndex((message) => message && message.role === 'user' && Array.isArray(message.content))
-        let attached
-        if (targetIndex >= 0) {
-          const target = messages[targetIndex]
-          messages[targetIndex] = {
-            ...target,
-            content: [...target.content, { type: 'text', text: `\n\n${attachment}` }],
-          }
-          attached = { ...decision, messages }
-        } else {
-          // No user message to extend (unusual): fall back to a notice message.
-          attached = {
-            ...decision,
-            messages: [...messages, {
-              id: randomUUID(),
-              role: 'user',
-              content: [{ type: 'text', text: attachment }],
-              source: { kind: 'doc-annotation', form: 'notice', summary: `${drafts.length} 条批注` },
-            }],
-          }
+        // Deliver as an extra step message: mutating the user message does not
+        // reach the model (it was persisted before this hook runs), so the
+        // annotations were marked sent while never arriving.
+        const attached = {
+          ...decision,
+          messages: [...decision.messages, {
+            id: randomUUID(),
+            role: 'user',
+            content: [{ type: 'text', text: attachment }],
+            source: { kind: 'doc-annotation', form: 'notice', summary: `${drafts.length} 条批注` },
+          }],
         }
-        await settleQuotedAnnotations(settings, attachment)
+        await logInjection(settings, 'attach step=' + step + ' ids=' + drafts.map(row => row.annotation.id).join(',') + ' messages=' + decision.messages.length)
+        await settleQuotedAnnotations(settings, attachment, 'pre-step')
         await recordDelivery(settings, drafts, 'context', attachment)
         return attached
       } catch {
@@ -1691,6 +1702,9 @@ export function apply(ctx, config) {
     },
   }), 'doc-annotation: annotations tool')
 }
+
+
+
 
 
 

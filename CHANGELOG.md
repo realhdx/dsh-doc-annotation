@@ -1,5 +1,6 @@
 ## 0.2.0 (in progress)
 
+- 格式覆盖：pptx/xlsx 走 Office→PDF 已验证；txt/csv/md/代码改为 UTF-8 直读（修掉 500）；新增 png/jpg/webp/gif/bmp 图片框选；批注所在页自动加载。
 - 文字批注的框只标选区起点那一行（此前取所有行并集，稍带过下一行就变成多行高的大框）。
 - 修正 PDF/Word 文本层坐标：去掉二次垂直翻转、去掉宽度二次缩放、仅在框选时捕获指针（否则抑制原生文字选择）；显式开启文本层命中与选择。
 - 交互收口：页面区与批注输入区分离（输入框固定尾部、自动聚焦、回车保存）；选字与框选统一判定；修掉 pointerup 后 click 清草稿、sticky 布局错位、文本层与画面缩放不一致、canvas 未按 dpr 渲染四个缺陷。
@@ -56,6 +57,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

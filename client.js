@@ -506,6 +506,12 @@ window.__ModuleLoader__.load({
       const path = props.path
       const [status, setStatus] = useState({ state: 'loading', error: '', count: 0 })
       const [pages, setPages] = useState([1])
+      // Annotations can live on pages that are not rendered yet: load up to
+      // the farthest annotated page so its box is visible.
+      useEffect(() => {
+        const farthest = props.annotations.reduce((max, annotation) => Math.max(max, Number(annotation.page) || 1), 1)
+        setPages((current) => (current[current.length - 1] >= farthest ? current : Array.from({ length: farthest }, (_, index) => index + 1)))
+      }, [props.annotations.length])
       const [draft, setDraft] = useState(null)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
@@ -612,6 +618,15 @@ window.__ModuleLoader__.load({
         })()
         return () => { cancelled = true }
       }, [status.state, pages])
+      const dragOnText = useRef(false)
+      const pageSelection = useRef(null)
+      useEffect(() => {
+        props.registerCompose?.((selection) => {
+          const chosen = selection ?? pageSelection.current
+          if (chosen === null) return
+          setDraft({ ...chosen, dragging: false, note: '', quote: chosen.quote ?? '' })
+        })
+      }, [])
 
       const onPointerDown = (page) => (event) => {
         // Pressing inside the composer bubble must not start a page drag:
@@ -626,12 +641,23 @@ window.__ModuleLoader__.load({
         // selecting words, anywhere else the gesture is a region frame.
         const under = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(event.clientX, event.clientY) : null
         const startedOnText = under !== null && typeof under.closest === 'function' && under.closest('[data-pdf-text] span') !== null
-        if (!startedOnText) { const s = window.getSelection(); if (s && s.removeAllRanges) s.removeAllRanges() }
+        dragOnText.current = startedOnText
+        if (startedOnText) {
+          // Text drags must not draw a region preview: the browser is
+          // selecting words, not framing a box.
+          dragRef.current = { ox: originX, oy: originY }
+          setDraft(null)
+          return
+        }
         dragRef.current = { ox: originX, oy: originY }
+        const live = window.getSelection()
+        if (live && live.removeAllRanges) live.removeAllRanges()
         setDraft({ page, x: originX, y: originY, w: 0, h: 0, originX, originY, dragging: true, quote: '' })
-        // Only capture for region drags: pointer capture suppresses the native
-        // Text selection must not begin with a draft; it is created on up.
-        if (!startedOnText) host.setPointerCapture?.(event.pointerId)
+        // Cancel the default drag so the browser does not select text
+        // underneath a region frame.
+        event.preventDefault()
+        // Capture only here: it suppresses the native text selection.
+        host.setPointerCapture?.(event.pointerId)
       }
 
       const onPointerMove = (event) => {
@@ -676,19 +702,23 @@ window.__ModuleLoader__.load({
             }
           }
         }
-        // A selection means a text annotation; size never overrides it.
-        if (quote !== '') {
-          // The click that follows this pointerup must not wipe the draft.
-          ignoreClick.current = true
-          onTextSelect(page)(event)
+        // Branch on where the gesture started, not on whether a stray selection
+        // exists: a blank-area drag must stay a region even if the browser
+        // picked up some text on the way.
+        if (dragOnText.current) {
+          if (quote !== '') {
+            ignoreClick.current = true
+            onTextSelect(page)(event)
+          } else {
+            setDraft(null)
+          }
           return
         }
         if (geometry === null || geometry.w < 0.008 || geometry.h < 0.008) {
           setDraft(null)
           return
         }
-        // The click that follows this pointerup must not wipe the draft we
-        // are creating right now.
+        // The click that follows this pointerup must not wipe the new draft.
         ignoreClick.current = true
         setDraft({ page, ...geometry, dragging: false, note: '', quote: '' })
       }
@@ -745,18 +775,23 @@ window.__ModuleLoader__.load({
             h: height / bounds.height,
           }
         }
-        setDraft({
+        const geometry = {
           page,
           x: Math.max(0, Math.min(1, box.x)),
           y: Math.max(0, Math.min(1, box.y)),
           w: Math.max(0.01, Math.min(1, box.w)),
           h: Math.max(0.005, Math.min(1, box.h)),
-          dragging: false,
-          note: '',
-          quote,
-        })
+        }
+        // Same flow as the Markdown view: show the 引用/批注 strip first and
+        // only create the draft when the user asks to comment.
+        const anchor = range.getBoundingClientRect()
+        pageSelection.current = { ...geometry, quote }
+        if (props.onSelectQuote) {
+          props.onSelectQuote({ quote, x: Math.min(window.innerWidth - 220, Math.max(12, anchor.left + anchor.width / 2 - 90)), y: anchor.bottom + 8 })
+          return
+        }
+        setDraft({ ...geometry, dragging: false, note: '', quote })
       }
-
       const save = async () => {
         if (!draft || draft.dragging) return
         const note = String(draft.note ?? '').trim()
@@ -796,8 +831,12 @@ window.__ModuleLoader__.load({
           if (result?.error) {
             void fetch(`${apiBase()}/doc-annotation/log`, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: `pdf save rejected: ${String(result.error)} payload=${JSON.stringify(annotation)}` }) }).catch(() => {})
           }
-          if (result?.error) setError(String(result.error))
-          else { setDraft(null); await refresh() }
+          if (result?.error) { setError(String(result.error)) } else {
+            // Same delivery as the Markdown view: put the block in the
+            props.onComment?.(commentBlock(result.annotation))
+            setDraft(null)
+            await refresh()
+          }
         } catch (problem) {
           setError(String(problem?.message ?? problem))
         } finally {
@@ -861,9 +900,11 @@ window.__ModuleLoader__.load({
             top: `${annotation.rect.y * 100}%`,
             width: `${annotation.rect.w * 100}%`,
             height: `${annotation.rect.h * 100}%`,
-            border: '2px solid rgba(214,48,86,0.85)',
-            background: 'rgba(214,48,86,0.12)',
-            pointerEvents: 'none',
+            // Word/PDF text annotations read as a highlight; a framed region
+            // keeps the red box so the two are told apart at a glance.
+            ...(String(annotation.quote ?? '') !== ''
+              ? { border: 'none', background: 'rgba(255,214,0,0.42)', borderRadius: 2 }
+              : { border: '2px solid rgba(214,48,86,0.85)', background: 'rgba(214,48,86,0.12)' }),
           },
         })),
         draft && draft.page === page && draft.w > 0
@@ -872,7 +913,11 @@ window.__ModuleLoader__.load({
               position: 'absolute',
               left: `${draft.x * 100}%`, top: `${draft.y * 100}%`,
               width: `${draft.w * 100}%`, height: `${draft.h * 100}%`,
-              border: '2px dashed rgba(64,120,255,0.9)', pointerEvents: 'none',
+              // A text draft reads as a highlight, a region draft as a frame.
+              ...(String(draft.quote ?? '') !== ''
+                ? { background: 'rgba(255,214,0,0.45)', borderRadius: 2 }
+                : { border: '2px dashed rgba(64,120,255,0.9)' }),
+              pointerEvents: 'none',
             },
           })
           : null)),
@@ -1153,6 +1198,175 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Raster images can only be framed, never text-selected: the picture has no
+     * selectable glyphs. The pane keeps the same contract as the page view
+     * (drag a box, comment, then the block lands in the composer).
+     * @param props - path, annotations, onOpen, onClose, onComment.
+     */
+    function ImagePane(props) {
+      const path = props.pathOverride || pathOf(props.resourceAddress)
+      const [draft, setDraft] = useState(null)
+      const [note, setNote] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const origin = useRef(null)
+      const ignoreClick = useRef(false)
+
+      const boxes = props.annotations.filter(annotation => annotation.kind === 'region' && annotation.status !== 'archived')
+
+      const point = (event) => {
+        const host = event.currentTarget
+        const bounds = host.getBoundingClientRect()
+        if (bounds.width <= 0 || bounds.height <= 0) return null
+        return {
+          x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+          y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)),
+        }
+      }
+
+      const onPointerDown = (event) => {
+        if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
+        const start = point(event)
+        if (start === null) return
+        origin.current = start
+        ignoreClick.current = true
+        setDraft({ x: start.x, y: start.y, w: 0, h: 0, dragging: true })
+        setError('')
+      }
+
+      const onPointerMove = (event) => {
+        if (origin.current === null) return
+        const now = point(event)
+        if (now === null) return
+        const start = origin.current
+        setDraft({
+          x: Math.min(start.x, now.x),
+          y: Math.min(start.y, now.y),
+          w: Math.abs(now.x - start.x),
+          h: Math.abs(now.y - start.y),
+          dragging: true,
+        })
+      }
+
+      const onPointerUp = () => {
+        if (origin.current === null) return
+        origin.current = null
+        setDraft((current) => {
+          if (current === null) return null
+          if (current.w < 0.01 || current.h < 0.01) return null
+          return { ...current, dragging: false }
+        })
+      }
+
+      const save = async () => {
+        if (draft === null || draft.dragging) return
+        if (note.trim() === '') {
+          setError('写一句意见再保存；位置已经记录，agent 会自己看这块区域。')
+          return
+        }
+        setBusy(true)
+        setError('')
+        try {
+          const annotation = {
+            kind: 'region',
+            page: 1,
+            rect: { x: draft.x, y: draft.y, w: draft.w, h: draft.h },
+            note: note.trim(),
+            quote: '',
+            status: 'draft',
+            address: props.resourceAddress,
+          }
+          const result = await post('/doc-annotation/save', { path, annotation })
+          if (result?.error) {
+            setError(String(result.error))
+            return
+          }
+          props.onComment?.(commentBlock(result.annotation))
+          setDraft(null)
+          setNote('')
+          await refresh()
+        } catch (problem) {
+          setError(String(problem?.message ?? problem))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const dirty = draft !== null && !draft.dragging
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 10 } },
+        h('div', { style: { fontSize: 12, opacity: 0.7 } }, '图片没有可选文字：直接拖框标注区域'),
+        error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
+        h('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' } },
+          h('div', {
+            style: { position: 'relative', margin: '0 auto', maxWidth: 900, lineHeight: 0, boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
+            onPointerDown,
+            onPointerMove,
+            onPointerUp,
+            onClick: (event) => {
+              if (ignoreClick.current) { ignoreClick.current = false; return }
+              if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
+              const bounds = event.currentTarget.getBoundingClientRect()
+              const x = (event.clientX - bounds.left) / bounds.width
+              const y = (event.clientY - bounds.top) / bounds.height
+              const hit = boxes.find(annotation => x >= annotation.rect.x && x <= annotation.rect.x + annotation.rect.w
+                && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
+              if (hit !== undefined) { props.onOpen?.(hit); return }
+              setDraft(null)
+              props.onClose?.()
+            },
+          },
+          h('img', {
+            src: `${apiBase()}/doc-annotation/file?path=${encodeURIComponent(path)}`,
+            style: { display: 'block', width: '100%', height: 'auto', userSelect: 'none' },
+            draggable: false,
+          }),
+          boxes.map(annotation => h('div', {
+            key: annotation.id,
+            title: annotation.note || '(无备注)',
+            style: {
+              position: 'absolute',
+              left: `${annotation.rect.x * 100}%`,
+              top: `${annotation.rect.y * 100}%`,
+              width: `${annotation.rect.w * 100}%`,
+              height: `${annotation.rect.h * 100}%`,
+              border: '2px solid rgba(214,48,86,0.85)',
+              background: 'rgba(214,48,86,0.12)',
+              pointerEvents: 'none',
+            },
+          })),
+          draft !== null
+            ? h('div', {
+              style: {
+                position: 'absolute',
+                left: `${draft.x * 100}%`, top: `${draft.y * 100}%`,
+                width: `${draft.w * 100}%`, height: `${draft.h * 100}%`,
+                border: '2px dashed rgba(64,120,255,0.9)',
+                pointerEvents: 'none',
+              },
+            })
+            : null)),
+        dirty
+          ? h('div', {
+            'data-annotation-bubble': '1',
+            style: { flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8, background: C.panel, color: C.text, border: '1px solid ' + C.border },
+          },
+          h('textarea', {
+            value: note,
+            autoFocus: true,
+            rows: 2,
+            placeholder: '写一句意见；这块区域会连图一起交给 agent',
+            style: { width: '100%', resize: 'vertical', borderRadius: 6, border: '1px solid ' + C.border, background: 'transparent', color: C.text, padding: 6, fontSize: 13 },
+            onChange: (event) => setNote(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save() } },
+          }),
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+            h('button', { type: 'button', style: buttonStyle, onClick: () => { setDraft(null); setNote('') } }, '取消'),
+            h('button', { type: 'button', style: buttonStyle, disabled: busy, onClick: save }, busy ? '保存中…' : '添加批注')))
+          : null)
+    }
+
     function AnnotatedView(props) {
       const [loaded, setLoaded] = useState({ status: 'idle', text: '', error: '' })
       const content = props.content
@@ -1195,8 +1409,9 @@ window.__ModuleLoader__.load({
         return dot < 0 ? '' : name.slice(dot + 1).toLowerCase()
       })()
       const OFFICE_EXTENSIONS = ['doc', 'docx', 'odt', 'rtf', 'ppt', 'pptx', 'xls', 'xlsx']
+      const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
+      const isImage = IMAGE_EXTENSIONS.includes(extension)
       const isOffice = OFFICE_EXTENSIONS.includes(extension)
-      const isPdf = extension === 'pdf'
 
       // In office text mode the visible text is the extracted one, so the
       // selection offsets must come from it rather than the raw bytes.
@@ -1235,6 +1450,7 @@ window.__ModuleLoader__.load({
 
       const annotations = annotationsFor(path)
       const [popover, setPopover] = useState(null)
+      const pageCompose = useRef(null)
       const [panel, setPanel] = useState(null)
       const rootRef = useRef(null)
 
@@ -1418,6 +1634,12 @@ window.__ModuleLoader__.load({
           type: 'button',
           style: buttonStyle,
           onClick: () => {
+            if (popover.kind === 'page') {
+              // Word/PDF: the page view owns the rect, it only needed the cue.
+              pageCompose.current?.()
+              setPopover(null)
+              return
+            }
             // Compose in the docked panel, never over the text being annotated.
             setPanel({ mode: 'compose', quote: popover.quote, start: popover.start, end: popover.end, note: '' })
             setPopover(null)
@@ -1588,8 +1810,10 @@ window.__ModuleLoader__.load({
       // the split between a page image and a text mode is gone.
       const officePdfUrl = isOffice ? `${apiBase()}/doc-annotation/pdf?path=${encodeURIComponent(path)}` : undefined
 
-      const body = (isOffice || isPdf)
-        ? h(PdfPane, { path, pdfUrl: officePdfUrl, annotations, onOpen: openPanel, onClose: () => setPanel(null) })
+      const body = isImage
+        ? h(ImagePane, { path, resourceAddress: props.resourceAddress, annotations, onOpen: openPanel, onClose: () => setPanel(null), onComment: (block) => { if (actions()) actions().insertQuote(block) } })
+        : (isOffice || isPdf)
+        ? h(PdfPane, { path, pdfUrl: officePdfUrl, annotations, onOpen: openPanel, onClose: () => setPanel(null), onComment: (block) => { if (actions()) actions().insertQuote(block) }, registerCompose: (fn) => { pageCompose.current = fn }, onSelectQuote: (selection) => setPopover({ kind: 'page', quote: selection.quote, x: selection.x, y: selection.y }) })
         : textBody
       return h('div', {
         style: Object.assign({ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }, rootStyle()),
@@ -1597,7 +1821,7 @@ window.__ModuleLoader__.load({
       h('div', {
         key: 'scroll',
         ref: (element) => { rootRef.current = element; props.scrollportRef?.(element) },
-        style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative', padding: '18px 22px 24px', fontSize: 15, lineHeight: 1.7 },
+        style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative', padding: '18px 22px 24px', fontSize: 15, lineHeight: 1.7, display: 'flex', flexDirection: 'column' },
       },
       h('div', {
         key: 'bar',
@@ -1605,7 +1829,7 @@ window.__ModuleLoader__.load({
       },
       iconButton('switch-file', T.switchFile, () => props.onClear?.()),
       iconButton('annotations', `${T.tab} (${annotations.length})`, () => props.onOpenAnnotations?.(), String(annotations.length))),
-      h('div', { key: 'doc', style: { maxWidth: 900, margin: '0 auto' } }, body)),
+      h('div', { key: 'doc', style: { maxWidth: 900, margin: '0 auto', height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' } }, body)),
       panelNode,
       popoverNode)
     }
@@ -2194,6 +2418,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
 
 
