@@ -8,11 +8,11 @@ An agent can turn out ten drafts a night, so the drafting is settled; the fine p
 
 dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
-It is a DSH plugin bundle (a host module and a client module), version `0.1.1`. **The pen is back in your hand**; the errands go to the tool.
+It is a DSH plugin bundle (a host module and a client module), version `0.1.1`. **The pen goes back in your hand**; the errands go to the tool.
 
 ## Overview
 
-| Scenario | What happens now |
+| Scenario | Current behaviour |
 | --- | --- |
 | Saying it on the page | The sidebar renders the Markdown; select a passage to quote or comment, and the commented sentence is highlighted with its line number |
 | Keeping the text in sight | The editor docks at the bottom of the pane, so the document stays visible; Enter saves, Shift+Enter adds a line |
@@ -35,7 +35,7 @@ and follow docs/AI-DEPLOY.md inside the package to install it into the target DS
 and verify both the HTTP route and the UI. Report what you checked.
 ```
 
-Requirements: a working DSH (this release was verified on `0.2.2-rc.5`), and a profile `package.json` that is **UTF-8 without a BOM**; a BOM makes DSH fail at start-up with `Unexpected token ''`. Annotations cover Markdown and plain text.
+Requirements: a working DSH (this release was verified on `0.2.2-rc.5`), and a profile `package.json` that is **UTF-8 without a BOM**; a BOM makes DSH fail at start-up with `Unexpected token ''`.
 
 ## Configuration
 
@@ -81,6 +81,8 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+
 
 
 

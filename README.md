@@ -8,11 +8,11 @@ AI 一晚能改十稿，出稿早已不成问题，难的是精修：哪句不�
 
 dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）右侧栏打开 Markdown，选中哪句就在哪句上批注；批注随你的下一条消息交给 agent，它回复、你复核，处理完归档，需要时召回。**意见留在原文旁边，而不是散在聊天记录里。**
 
-它是一款 DSH 插件包（host 与 client 两个模块），当前版本 `0.1.1`。**笔回你手里**，跑腿的活归工具。
+它是一款 DSH 插件包（host 与 client 两个模块），当前版本 `0.1.1`。**把笔放回你手里**，跑腿的活归工具。
 
 ## 功能概览
 
-| 场景 | 现在 |
+| 场景 | 当前行为 |
 | --- | --- |
 | 在稿面上说 | 侧栏渲染 Markdown，选中即可「引用」或「批注」，被批注的句子高亮并标出行号 |
 | 写的时候看得见原文 | 编辑区停在页面底部，正文始终可见；回车保存，Shift+回车换行 |
@@ -35,7 +35,7 @@ dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）�
 用 HTTP 路由和界面两项核验，把结果告诉我。
 ```
 
-要求：DSH 可用（本版在 `0.2.2-rc.5` 上验收）；profile 的 `package.json` 必须是 **UTF-8 无 BOM**，带 BOM 会让 DSH 启动报 `Unexpected token ''`。批注只支持 Markdown 与纯文本。
+要求：DSH 可用（本版在 `0.2.2-rc.5` 上验收）；profile 的 `package.json` 必须是 **UTF-8 无 BOM**，带 BOM 会让 DSH 启动报 `Unexpected token ''`。
 
 ## 配置
 
@@ -81,6 +81,8 @@ tools/backfill-archived-at.mjs 旧记录时间戳补全
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
+
 
 
 
