@@ -2888,6 +2888,7 @@ window.__ModuleLoader__.load({
           start: from,
           end: to,
           quote,
+          selected: String(range.toString() || quoteText || quote).trim(),
           x: Math.min(window.innerWidth - 220, Math.max(12, rect.left + rect.width / 2 - 90)),
           y,
         })
@@ -2943,7 +2944,10 @@ window.__ModuleLoader__.load({
           setPopover(null)
           return
         }
-        const text = popover.quote
+        // A formula pick quotes the selected glyphs, not the whole expression;
+        // a text pick quotes what the user sees, not the Markdown source.
+        const text = String(popover.glyph || popover.selected || popover.quote || '').trim()
+        if (text === '') { setPopover(null); return }
         if (actions()) actions().insertQuote(text)
         else void navigator.clipboard?.writeText(text)
         setPopover(null)

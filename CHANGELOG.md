@@ -1,3 +1,7 @@
+## 0.2.18 (2026-12-11)
+
+- **「引用」按钮引用你选中的内容**：公式里选 `K_k` 引用插入 `K k`（选中字形），正文/混排选 `下文考察 Φ 的两种形式` 引用插入可见文字，不再插入整条公式源码或 Markdown 源码；没有字形/可见文字时回退到源码切片。
+- 实测：公式第二次出现的 K_k → 引用插入 `K k`；混排选区 → 引用插入 `下文考察 Φ 的两种形式`。
 ## 0.2.17 (2026-12-11)
 
 - **同一个字形多次出现时，高亮选中的那一次**：公式里 `K_k` 出现两次时，选第一个就高亮第一个、选第二个就高亮第二个（批注记录 `suffix` = 第几次出现，绘制按 occurrence 取）；写批注期间与保存后一致。实测：第一个 K_k 选区 left=904 → 高亮 903/919；第二个 left=951 → 高亮 949/966。
@@ -161,6 +165,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 
