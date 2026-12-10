@@ -709,6 +709,9 @@ window.__ModuleLoader__.load({
         if (dragOnText.current) {
           if (quote !== '') {
             ignoreClick.current = true
+        // Release the guard after the trailing click, so a later real
+        // click on empty space can dismiss the strip.
+        setTimeout(() => { ignoreClick.current = false }, 400)
             onTextSelect(page)(event)
           } else {
             setDraft(null)
@@ -738,6 +741,9 @@ window.__ModuleLoader__.load({
           return
         }
         ignoreClick.current = true
+        // Release the guard after the trailing click, so a later real
+        // click on empty space can dismiss the strip.
+        setTimeout(() => { ignoreClick.current = false }, 400)
         setDraft({ page, ...geometry, dragging: false, note: '', quote: '' })
       }
 
@@ -874,6 +880,7 @@ window.__ModuleLoader__.load({
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
         pages.map((page) => h('div', {
           key: page,
+          'data-annotation-page': '1',
           style: { position: 'relative', margin: '0 auto', maxWidth: 820, background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
           onPointerDown: onPointerDown(page),
           onPointerMove,
@@ -1261,6 +1268,9 @@ window.__ModuleLoader__.load({
         if (start === null) return
         origin.current = start
         ignoreClick.current = true
+        // Release the guard after the trailing click, so a later real
+        // click on empty space can dismiss the strip.
+        setTimeout(() => { ignoreClick.current = false }, 400)
         setDraft({ x: start.x, y: start.y, w: 0, h: 0, dragging: true })
         setError('')
       }
@@ -1345,11 +1355,12 @@ window.__ModuleLoader__.load({
         h('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' } },
           h('div', {
             style: { position: 'relative', margin: '0 auto', maxWidth: 900, lineHeight: 0, boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
+            'data-annotation-page': '1',
             onPointerDown,
             onPointerMove,
             onPointerUp,
             onClick: (event) => {
-              if (ignoreClick.current) { ignoreClick.current = false; return }
+            if (ignoreClick.current) { ignoreClick.current = false; return }
               if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
               const bounds = event.currentTarget.getBoundingClientRect()
               const x = (event.clientX - bounds.left) / bounds.width
@@ -1699,6 +1710,21 @@ window.__ModuleLoader__.load({
         await refresh()
       }, [path])
 
+      // Catch-all dismissal: any press outside the strip and outside a page
+      // closes it, wherever it lands in the window.
+      useEffect(() => {
+        if (!popover) return undefined
+        const onDown = (event) => {
+          const target = event.target
+          if (!target || typeof target.closest !== 'function') return
+          if (target.closest('[data-annotation-bubble]') !== null) return
+          if (target.closest('[data-annotation-page]') !== null) return
+          setPopover(null)
+        }
+        document.addEventListener('pointerdown', onDown, true)
+        return () => document.removeEventListener('pointerdown', onDown, true)
+      }, [popover])
+
       const popoverNode = popover
         ? h('div', {
           key: 'popover',
@@ -1709,8 +1735,9 @@ window.__ModuleLoader__.load({
             border: '1px solid ' + C.border,
             boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
           },
-          onMouseDown: (event) => event.preventDefault(),
+          'data-annotation-bubble': '1',
         },
+          // Clicks inside the strip belong to the buttons, not the page.
         h('button', { type: 'button', style: buttonStyle, onClick: quoteSelection }, T.quote),
         h('button', {
           key: 'comment',
@@ -1905,6 +1932,15 @@ window.__ModuleLoader__.load({
         key: 'scroll',
         ref: (element) => { rootRef.current = element; props.scrollportRef?.(element) },
         style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative', padding: '18px 22px 24px', fontSize: 15, lineHeight: 1.7, display: 'flex', flexDirection: 'column' },
+        // Clicking the empty area around a page (or around an image) also
+        // dismisses the 引用/批注 strip.
+        onClick: (event) => {
+          const target = event.target
+          if (!target || typeof target.closest !== 'function') return
+          if (target.closest('[data-annotation-page]') !== null) return
+          if (target.closest('[data-annotation-bubble]') !== null) return
+          setPopover(null)
+        },
       },
       h('div', {
         key: 'bar',

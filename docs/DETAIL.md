@@ -334,3 +334,9 @@ Word/PDF/图片与 Markdown 复用同一个浮层（`position: fixed`，由选�
 3. 框选后要**保留 draft**（画虚线框）但 `composing=false`，输入框条件为 `composing && draft && !draft.dragging`
 
 图片（`ImagePane`）同样支持：只能框选，浮条贴在框右下角（容器 rect + 框相对位置）。
+
+### 收起浮条的三层保障（2026-12-10）
+
+1. `ignoreClick` 只在拖拽后的尾随 click 上生效，**400ms 后自动释放**——原实现只在被消费时清零，一次落空就会永久吞掉后续点击
+2. 页面/图片内部的空白点击 → `onDismissStrip()` + 清草稿 + 关面板
+3. `document` 捕获阶段监听 `pointerdown`：不在 `[data-annotation-bubble]`（浮条与输入框）也不在 `[data-annotation-page]`（页面/图片）上的按下，一律 `setPopover(null)`
