@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Document annotations">
+  <rect x="8" y="6" width="36" height="48" rx="5" fill="#2b3a55"/>
+  <rect x="15" y="16" width="22" height="3.4" rx="1.7" fill="#e8eef8"/>
+  <rect x="15" y="25" width="22" height="3.4" rx="1.7" fill="#f4c542"/>
+  <rect x="15" y="34" width="16" height="3.4" rx="1.7" fill="#e8eef8"/>
+  <rect x="15" y="43" width="19" height="3.4" rx="1.7" fill="#e8eef8"/>
+  <path d="M40 30h14a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4h-6l-6 6v-6h-2a4 4 0 0 1-4-4V34a4 4 0 0 1 4-4Z" fill="#f4c542"/>
+  <circle cx="44" cy="40" r="1.8" fill="#2b3a55"/>
+  <circle cx="49" cy="40" r="1.8" fill="#2b3a55"/>
+  <circle cx="54" cy="40" r="1.8" fill="#2b3a55"/>
+</svg>

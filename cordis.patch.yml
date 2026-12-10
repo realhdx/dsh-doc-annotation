@@ -1,0 +1,9 @@
+- insert:
+    - id: doc-annotation
+      name: dsh-doc-annotation
+      config:
+        defaultView: annotated
+        clearOnSend: false
+        attachMode: context
+        theme: auto
+        maxAnnotationsPerFile: 500

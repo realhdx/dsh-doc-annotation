@@ -1,0 +1,1446 @@
+/**
+ * Browser half of the document-annotation bundle.
+ *
+ * Registers one extra document renderer (the annotated Markdown view), an
+ * `annotations` right-sidebar tab, and a composer dock that reports pending
+ * annotations and settles them when the draft is sent.
+ *
+ * No build step: this file is plain JavaScript with React.createElement.
+ */
+window.__ModuleLoader__.load({
+  id: '@local/dsh-doc-annotation-v2',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useCallback, useEffect, useMemo, useRef, useState } = React
+
+    /** Bundle identity, shared by every registration below. */
+    const PKG = '@local/dsh-doc-annotation-v2'
+    /** Renderer id; also the key of its document body slot. */
+    const ANNOTATED_ID = `${PKG}/annotated`
+    /** The annotations page tab type. */
+    const TAB_ID = `${PKG}/annotations`
+
+    /** UI copy (Chinese first; the locale files carry the same strings for the plugin page). */
+    const T = {
+      quote: '引用',
+      comment: '批注',
+      save: '保存',
+      cancel: '取消',
+      tab: '批注',
+      empty: '还没有批注。在 Markdown 预览里选中一段文字即可添加。',
+      pending: (n) => `${n} 条批注将随下一条消息发出`,
+      view: '查看',
+      skip: '本次不带',
+      resolve: '解决',
+      unresolve: '取消解决',
+      archive: '归档',
+      edit: '编辑',
+      close: '关闭',
+      reply: '回复',
+      continueDiscussion: '继续讨论',
+      showArchived: '显示已归档',
+      groupByFile: '按文件分组',
+      hideArchived: '隐藏已归档',
+      saveHint: 'Enter 保存 · Shift+Enter 换行',
+      replyHint: 'Enter 回复 · Shift+Enter 换行',
+      replyPlaceholder: '继续讨论…',
+      remove: '删除',
+      annotatedView: '批注视图',
+      switchHint: '工具栏的视图菜单可切回内置预览。',
+      placeholder: '写一句要改什么…',
+      statusDraft: '待发',
+      statusSent: '已发',
+      statusResolved: '已解决',
+      statusStale: '原文已变',
+      statusArchived: '已归档',
+      tlCreated: '创建',
+      tlSent: '首次发送',
+      tlResolved: '标记解决',
+      tlArchived: '归档',
+      timeline: '时间线',
+      switchFile: '换文件',
+      open: '打开',
+      openActive: '打开当前预览的文档',
+      pathHint: '输入工作区内的文件路径（例如 稿件.md 或 paper/稿件.md），或先在内置预览里打开文件再点「打开当前预览的文档」。',
+    }
+
+    /**
+     * Theme-aware palette.
+     *
+     * Every value prefers a real DSH alias token (the host switches those with
+     * its own theme) and falls back to a CSS system color, so the plugin stays
+     * readable under both the light and dark host themes instead of pinning a
+     * dark surface with inherited dark text.
+     */
+    const C = {
+      text: 'var(--dsw-alias-label-primary, CanvasText)',
+      textMuted: 'var(--dsw-alias-label-secondary, GrayText)',
+      textFaint: 'var(--dsw-alias-label-tertiary, GrayText)',
+      panel: 'var(--dsw-alias-bg-overlay, Canvas)',
+      card: 'var(--dsw-alias-card-fill, rgba(127,127,127,0.08))',
+      border: 'var(--dsw-alias-border-l2, rgba(127,127,127,0.45))',
+      borderSoft: 'var(--dsw-alias-border-l1, rgba(127,127,127,0.25))',
+      control: 'var(--dsw-alias-interactive-bg-hover, ButtonFace)',
+      code: 'var(--dsw-alias-markdown-code-block, rgba(127,127,127,0.12))',
+      inlineCode: 'var(--dsw-alias-markdown-inline-code, rgba(127,127,127,0.18))',
+      link: 'var(--dsw-alias-link, LinkText)',
+    }
+
+    /** `color-scheme` for our surfaces: follows the host unless configured. */
+    let colorScheme = 'light dark'
+
+    /** Root style shared by every one of our views. */
+    const rootStyle = () => ({ color: C.text, colorScheme })
+
+    /**
+     * Apply the configured surface theme.
+     *
+     * `auto` keeps `light dark`, so Chromium follows the system preference for
+     * native controls while the DSH tokens follow the host theme; the explicit
+     * values pin our surfaces when a user wants them independent of the host.
+     * @param theme - 'auto', 'light' or 'dark'.
+     */
+    function applyTheme(theme) {
+      colorScheme = theme === 'light' ? 'light' : theme === 'dark' ? 'dark' : 'light dark'
+    }
+
+    // ---------------------------------------------------------------- store
+
+    /**
+     * Base URL of the Host's HTTP origin.
+     *
+     * The desktop page runs on the `dsh-app:` scheme, so a relative path would
+     * resolve against that scheme instead of the loopback server. The transport
+     * globals carry the real HTTP origin.
+     */
+    function apiBase() {
+      const transport = globalThis.__DSH_TRANSPORT__
+      const base = transport && typeof transport.streamBaseUrl === 'string' ? transport.streamBaseUrl : ''
+      return base.replace(/\/+$/, '')
+    }
+
+    /** Module-level cache shared by the renderer, the tab and the dock. */
+    const store = {
+      files: {},
+      lastDelivery: null,
+      settings: { clearOnSend: false, defaultView: 'annotated' },
+      status: 'idle',
+      listeners: new Set(),
+      listenersFor(path) {
+        const set = new Set()
+        for (const entry of this.listeners) {
+          // A wildcard emit refreshes every subscriber; a path emit refreshes
+          // that path and the wildcard subscribers.
+          if (entry.path === '*' || entry.path === path || path === '*') set.add(entry.fn)
+        }
+        return [...set]
+      },
+    }
+
+    function emit(path) {
+      for (const fn of store.listenersFor(path)) fn()
+    }
+
+    function subscribe(path, fn) {
+      const entry = { path, fn }
+      store.listeners.add(entry)
+      return () => store.listeners.delete(entry)
+    }
+
+    async function refresh() {
+      store.status = 'loading'
+      try {
+        const response = await fetch(`${apiBase()}/doc-annotation/all`, { credentials: 'omit' })
+        if (response.ok) {
+          const body = await response.json()
+          store.files = body.files ?? {}
+          store.lastDelivery = body.meta?.lastDelivery ?? null
+          if (body.settings) {
+            store.settings = body.settings
+            applyTheme(body.settings.theme)
+          }
+          store.status = 'ready'
+        } else {
+          store.status = 'error'
+        }
+      } catch {
+        store.status = 'error'
+      }
+      emit('*')
+    }
+
+    async function post(path, payload) {
+      const response = await fetch(`${apiBase()}${path}`, {
+        method: 'POST',
+        credentials: 'omit',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      return response.ok ? response.json() : { error: `HTTP ${response.status}` }
+    }
+
+    /** Annotations recorded for one workspace path. */
+    function annotationsFor(path) {
+      return store.files[path]?.annotations ?? []
+    }
+
+    /** All annotations, flattened with their file path. */
+    function allAnnotations() {
+      const out = []
+      for (const [path, entry] of Object.entries(store.files)) {
+        for (const annotation of entry.annotations ?? []) out.push({ path, annotation })
+      }
+      return out
+    }
+
+    // ------------------------------------------------------------- addresses
+
+    /** Decode the workspace path out of a `dsh-resource://file/session/...` address. */
+    function pathOf(address) {
+      if (typeof address !== 'string') return ''
+      const marker = '/session/'
+      const index = address.indexOf(marker)
+      if (index < 0) return address
+      const rest = address.slice(index + marker.length)
+      const slash = rest.indexOf('/')
+      const encoded = slash < 0 ? '' : rest.slice(slash + 1)
+      try {
+        return decodeURIComponent(encoded)
+      } catch {
+        return encoded
+      }
+    }
+
+    /** Session id carried by a file address. */
+    function sessionOf(address) {
+      if (typeof address !== 'string') return ''
+      const marker = '/session/'
+      const index = address.indexOf(marker)
+      if (index < 0) return ''
+      const rest = address.slice(index + marker.length)
+      const slash = rest.indexOf('/')
+      return slash < 0 ? rest : rest.slice(0, slash)
+    }
+
+    // ------------------------------------------------------------ rendering
+
+    const MARK_COLORS = {
+      draft: { background: 'rgba(250, 204, 21, 0.28)', borderBottom: '2px solid rgba(250, 204, 21, 0.9)' },
+      sent: { background: 'rgba(96, 165, 250, 0.22)', borderBottom: '2px solid rgba(96, 165, 250, 0.85)' },
+      resolved: { background: 'rgba(74, 222, 128, 0.16)', borderBottom: '2px solid rgba(74, 222, 128, 0.6)' },
+      archived: { background: 'rgba(127, 127, 127, 0.16)', borderBottom: '1px dashed rgba(127, 127, 127, 0.7)' },
+      stale: { background: 'rgba(248, 113, 113, 0.22)', borderBottom: '2px solid rgba(248, 113, 113, 0.8)' },
+    }
+
+    /** Split one text run into plain and highlighted pieces. */
+    function renderRun(run, annotations, onOpen, keyPrefix) {
+      const start = run.start
+      const end = start + run.text.length
+      const hits = annotations
+        .filter(a => Number.isInteger(a.start) && a.end > start && a.start < end)
+        .sort((a, b) => a.start - b.start)
+      const pieces = []
+      let cursor = 0
+      let index = 0
+      for (const annotation of hits) {
+        const from = Math.max(annotation.start, start) - start
+        const to = Math.min(annotation.end, end) - start
+        if (to <= cursor) continue
+        if (from > cursor) {
+          pieces.push(h('span', { key: `t${index++}`, 'data-s': start + cursor, 'data-e': start + from }, run.text.slice(cursor, from)))
+        }
+        const markStart = start + Math.max(from, cursor)
+        pieces.push(h('mark', {
+          key: `m${index++}`,
+          'data-s': markStart,
+          'data-e': start + to,
+          'data-ann': annotation.id,
+          title: annotation.note || T.comment,
+          style: Object.assign({ padding: '0 1px', borderRadius: 2, cursor: 'pointer' }, MARK_COLORS[annotation.status] ?? MARK_COLORS.sent),
+          onClick: (event) => { event.stopPropagation(); onOpen(annotation, event) },
+        }, run.text.slice(Math.max(from, cursor), to),
+        h('sup', {
+          key: `n${index}`,
+          style: { fontSize: 9, opacity: 0.75, marginLeft: 1, userSelect: 'none' },
+        }, String(annotation.line ?? ''))))
+        cursor = Math.max(cursor, to)
+      }
+      if (cursor < run.text.length) {
+        pieces.push(h('span', { key: `t${index++}`, 'data-s': start + cursor, 'data-e': end }, run.text.slice(cursor)))
+      }
+      return pieces.map((piece, i) => React.cloneElement(piece, { key: `${keyPrefix}-${i}` }))
+    }
+
+    /** Scan inline Markdown into segments that remember their source offset. */
+    function segments(text, base) {
+      const out = []
+      let i = 0
+      const plain = (from, to) => { if (to > from) out.push({ kind: 'run', text: text.slice(from, to), start: base + from }) }
+      while (i < text.length) {
+        const ch = text[i]
+        if (ch === '`') {
+          const close = text.indexOf('`', i + 1)
+          if (close > i + 1) { out.push({ kind: 'code', text: text.slice(i + 1, close), start: base + i + 1 }); i = close + 1; continue }
+        }
+        if (text.startsWith('**', i)) {
+          const close = text.indexOf('**', i + 2)
+          if (close > i + 1) { out.push({ kind: 'strong', children: segments(text.slice(i + 2, close), base + i + 2) }); i = close + 2; continue }
+        }
+        if (ch === '*') {
+          const close = text.indexOf('*', i + 1)
+          if (close > i + 1) { out.push({ kind: 'em', children: segments(text.slice(i + 1, close), base + i + 1) }); i = close + 1; continue }
+        }
+        if (ch === '[') {
+          const close = text.indexOf(']', i)
+          if (close > i && text[close + 1] === '(') {
+            const paren = text.indexOf(')', close)
+            if (paren > close) { out.push({ kind: 'link', text: text.slice(i + 1, close), start: base + i + 1 }); i = paren + 1; continue }
+          }
+        }
+        let next = i
+        while (next < text.length && '`*['.indexOf(text[next]) < 0) next += 1
+        if (next === i) next = i + 1
+        plain(i, next)
+        i = next
+      }
+      return out
+    }
+
+    /** Render segments, applying highlight runs to plain text. */
+    function renderSegments(list, annotations, onOpen, prefix) {
+      return list.map((segment, index) => {
+        const key = `${prefix}-${index}`
+        if (segment.kind === 'run') return h('span', { key }, renderRun(segment, annotations, onOpen, key))
+        if (segment.kind === 'strong') return h('strong', { key }, renderSegments(segment.children, annotations, onOpen, key))
+        if (segment.kind === 'em') return h('em', { key }, renderSegments(segment.children, annotations, onOpen, key))
+        if (segment.kind === 'code') {
+          return h('code', {
+            key,
+            'data-s': segment.start,
+            'data-e': segment.start + segment.text.length,
+            style: { padding: '1px 4px', borderRadius: 3, background: C.inlineCode, fontSize: '0.92em' },
+          }, renderRun({ text: segment.text, start: segment.start }, annotations, onOpen, key))
+        }
+        return h('span', { key }, renderRun({ text: segment.text, start: segment.start }, annotations, onOpen, key))
+      })
+    }
+
+    /** Split the source into block-level pieces with their source offsets. */
+    function blocksOf(source) {
+      const blocks = []
+      const lines = source.split('\n')
+      let offset = 0
+      let i = 0
+      while (i < lines.length) {
+        const line = lines[i]
+        const lineStart = offset
+        offset += line.length + 1
+        if (line.trim() === '') {
+          // Advance past the blank line; `continue` without it loops forever.
+          i += 1
+          continue
+        }
+        if (line.startsWith('```')) {
+          const start = lineStart
+          const body = []
+          i += 1
+          let bodyStart = offset
+          while (i < lines.length && !lines[i].startsWith('```')) {
+            body.push(lines[i])
+            offset += lines[i].length + 1
+            i += 1
+          }
+          offset += (lines[i]?.length ?? 0) + 1
+          i += 1
+          blocks.push({ kind: 'code', text: body.join('\n'), start: bodyStart, end: bodyStart + body.join('\n').length })
+          continue
+        }
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+        if (heading) {
+          blocks.push({ kind: 'heading', level: heading[1].length, text: heading[2], start: lineStart + heading[1].length + 1 })
+          i += 1
+          continue
+        }
+        if (/^\s*(---|\*\*\*)\s*$/.test(line)) {
+          blocks.push({ kind: 'hr', start: lineStart })
+          i += 1
+          continue
+        }
+        const listItem = /^\s*([-*+]|\d+\.)\s+(.*)$/.exec(line)
+        if (listItem) {
+          const start = lineStart + line.indexOf(listItem[2])
+          blocks.push({ kind: 'li', text: listItem[2], start, ordered: /\d/.test(listItem[1]) })
+          i += 1
+          continue
+        }
+        const quote = /^>\s?(.*)$/.exec(line)
+        if (quote) {
+          const start = lineStart + (line.length - quote[1].length)
+          const parts = [quote[1]]
+          let cursor = start
+          i += 1
+          while (i < lines.length) {
+            const more = /^>\s?(.*)$/.exec(lines[i])
+            if (!more) break
+            offset += lines[i].length + 1
+            parts.push(more[1])
+            i += 1
+          }
+          blocks.push({ kind: 'quote', text: parts.join('\n'), start: cursor })
+          continue
+        }
+        const parts = [line]
+        let cursor = lineStart
+        i += 1
+        while (i < lines.length && lines[i].trim() !== '' && !/^(#{1,6}\s|```|>\s?|[-*+]\s|\d+\.\s)/.test(lines[i])) {
+          parts.push(lines[i])
+          offset += lines[i].length + 1
+          i += 1
+        }
+        blocks.push({ kind: 'p', text: parts.join('\n'), start: cursor })
+      }
+      return blocks
+    }
+
+    /** Render the document; every text-bearing element carries its source offset. */
+    function renderDocument(source, annotations, onOpen) {
+      return blocksOf(source).map((block, index) => {
+        const key = `b${index}`
+        if (block.kind === 'hr') return h('hr', { key, style: { border: 'none', borderTop: '1px solid ' + C.borderSoft, margin: '18px 0' } })
+        if (block.kind === 'code') {
+          return h('pre', {
+            key,
+            'data-s': block.start,
+            'data-e': block.end,
+            style: { background: C.code, padding: '10px 12px', borderRadius: 6, overflowX: 'auto', fontSize: 13, lineHeight: 1.5 },
+          }, h('code', null, renderRun({ text: block.text, start: block.start }, annotations, onOpen, key)))
+        }
+        if (block.kind === 'heading') {
+          const size = [26, 22, 19, 17, 16, 15][Math.min(block.level, 6) - 1]
+          return h(`h${Math.min(block.level, 6)}`, {
+            key,
+            style: { fontSize: size, lineHeight: 1.35, margin: '22px 0 10px', fontWeight: 600 },
+          }, renderSegments(segments(block.text, block.start), annotations, onOpen, key))
+        }
+        if (block.kind === 'li') {
+          return h('div', {
+            key,
+            style: { display: 'flex', gap: 8, margin: '4px 0', paddingLeft: 6 },
+          }, h('span', { style: { opacity: 0.6, minWidth: 14 } }, block.ordered ? '•' : '•'),
+          h('div', { style: { flex: 1 } }, renderSegments(segments(block.text, block.start), annotations, onOpen, key)))
+        }
+        if (block.kind === 'quote') {
+          return h('blockquote', {
+            key,
+            style: { margin: '10px 0', paddingLeft: 12, borderLeft: '3px solid ' + C.border, opacity: 0.92 },
+          }, renderSegments(segments(block.text, block.start), annotations, onOpen, key))
+        }
+        return h('p', {
+          key,
+          style: { margin: '10px 0', whiteSpace: 'pre-wrap' },
+        }, renderSegments(segments(block.text, block.start), annotations, onOpen, key))
+      })
+    }
+
+    // ------------------------------------------------------- offset reading
+
+    /** Source offset for a DOM point inside an offset-carrying element. */
+    function offsetAt(node, offset) {
+      let element = node && node.nodeType === 3 ? node.parentElement : node
+      let guard = 0
+      while (element && guard < 40) {
+        guard += 1
+        const start = element.getAttribute?.('data-s')
+        if (start !== null && start !== undefined) return Number(start) + offset
+        element = element.parentElement
+      }
+      return null
+    }
+
+    // ------------------------------------------------------------- renderer
+
+    /** Decode file bytes, tolerating invalid UTF-8. */
+    function decodeText(data) {
+      try { return new TextDecoder('utf-8').decode(data) } catch { return '' }
+    }
+
+    /** Settle a promise within a deadline, rejecting on timeout. */
+    function within(promise, ms) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error(`读取超时（${ms}ms）`)), ms); if (timer.unref) timer.unref() }),
+      ])
+    }
+
+    function AnnotatedView(props) {
+      const [loaded, setLoaded] = useState({ status: 'idle', text: '', error: '' })
+      const content = props.content
+      const address = props.resourceAddress
+
+      // `loading: 'renderer'` mounts this body before any content exists, so the
+      // body owns the read and can surface a real failure instead of an endless
+      // loading line.
+      useEffect(() => {
+        if (!content || content.kind !== 'renderer') return undefined
+        let cancelled = false
+        const revision = content.revision
+        setLoaded({ status: 'loading', text: '', error: '' })
+        void (async () => {
+          try {
+            const bytes = await props.readBytes(sessionOf(address), pathOf(address))
+            if (cancelled) return
+            const text = decodeText(bytes)
+            content.loaded(String(text.length))
+            setLoaded({ status: 'ready', text, error: '' })
+          } catch (error) {
+            if (cancelled) return
+            content.failed()
+            setLoaded({ status: 'failed', text: '', error: String(error?.message ?? error) })
+          }
+        })()
+        return () => { cancelled = true }
+      }, [content?.kind, content?.revision, address])
+
+      const source = content?.kind === 'text'
+        ? content.text
+        : content?.kind === 'bytes'
+          ? decodeText(content.data)
+          : loaded.text
+
+      const path = props.pathOverride || pathOf(props.resourceAddress)
+      const sessionId = sessionOf(props.resourceAddress)
+      const [, force] = useState(0)
+      useEffect(() => subscribe(path, () => force(n => n + 1)), [path])
+      useEffect(() => { if (store.status === 'idle') refresh() }, [])
+
+      const annotations = annotationsFor(path)
+      const [popover, setPopover] = useState(null)
+      const [panel, setPanel] = useState(null)
+      const rootRef = useRef(null)
+
+      // Jumping from the list scrolls the annotation into view once, then
+      // clears the target so ordinary scrolling stays free.
+      useEffect(() => {
+        const focusId = props.focusId
+        if (typeof focusId !== 'string' || focusId === '') return
+        const host = rootRef.current
+        if (!host) return
+        const element = host.querySelector(`[data-ann="${focusId}"]`)
+        if (!element) return
+        element.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        try {
+          const base = (MARK_COLORS[annotations.find(entry => entry.id === focusId)?.status ?? 'sent'] ?? {}).background
+          element.animate?.(
+            [{ background: base ?? 'transparent' }, { background: 'rgba(255,214,0,0.7)' }, { background: base ?? 'transparent' }],
+            { duration: 1500, easing: 'ease-out' },
+          )
+        } catch { /* no WAAPI: the scroll alone is enough */ }
+        view.focusId = ''
+      }, [props.focusId, source])
+
+      const onSelect = useCallback(() => {
+        const selection = window.getSelection()
+        if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+          setPopover(null)
+          return
+        }
+        const range = selection.getRangeAt(0)
+        if (!rootRef.current?.contains(range.commonAncestorContainer)) {
+          setPopover(null)
+          return
+        }
+        const start = offsetAt(range.startContainer, range.startOffset)
+        const end = offsetAt(range.endContainer, range.endOffset)
+        if (start === null || end === null) return
+        const from = Math.min(start, end)
+        const to = Math.max(start, end)
+        if (to - from < 1) return
+        const rect = range.getBoundingClientRect()
+        // Keep the strip off the selected line: below it normally, above it when
+        // the quote sits near the bottom of the viewport.
+        const stripHeight = 36
+        const below = rect.bottom + 8
+        const above = rect.top - stripHeight - 8
+        const y = below + stripHeight < window.innerHeight ? below : Math.max(8, above)
+        setPopover({
+          start: from,
+          end: to,
+          quote: source.slice(from, to),
+          x: Math.min(window.innerWidth - 220, Math.max(12, rect.left + rect.width / 2 - 90)),
+          y,
+        })
+      }, [source])
+
+      useEffect(() => {
+        const handler = () => setTimeout(onSelect, 0)
+        document.addEventListener('mouseup', handler)
+        document.addEventListener('keyup', handler)
+        document.addEventListener('selectionchange', handler)
+        return () => {
+          document.removeEventListener('mouseup', handler)
+          document.removeEventListener('keyup', handler)
+          document.removeEventListener('selectionchange', handler)
+        }
+      }, [onSelect])
+
+      // Read lazily: the dock may mount after this body and register the
+      // composer actions later.
+      const actions = () => inputActionsFor(sessionId)
+
+      const quoteSelection = useCallback(() => {
+        if (!popover) return
+        const text = popover.quote
+        if (actions()) actions().insertQuote(text)
+        else void navigator.clipboard?.writeText(text)
+        setPopover(null)
+        window.getSelection()?.removeAllRanges()
+      }, [popover, actions])
+
+      const saveComment = useCallback(async (draft) => {
+        if (!draft) return
+        const line = source.slice(0, draft.start).split('\n').length
+        const result = await post('/doc-annotation/save', {
+          path,
+          annotation: {
+            quote: draft.quote,
+            note: draft.note ?? '',
+            start: draft.start,
+            end: draft.end,
+            line,
+            address: props.resourceAddress,
+            status: 'draft',
+          },
+        })
+        if (result.error) {
+          setPanel({ ...draft, mode: draft.mode ?? 'compose', error: `保存失败：${result.error}` })
+          return
+        }
+        const block = commentBlock(result.annotation)
+        // The composer's editor actions are not reachable from this seat; the
+        // dock's send button submits the collected comments instead.
+        if (actions()) actions().insertQuote(block)
+        setPanel(null)
+        await refresh()
+        window.getSelection()?.removeAllRanges()
+      }, [source, actions, path])
+
+      const openPanel = useCallback((annotation) => {
+        setPanel({ mode: 'view', annotation, note: '' })
+      }, [])
+
+      /** Recall an archived or resolved annotation for another round. */
+      const continueDiscussion = useCallback(async (annotation) => {
+        if (!annotation) return
+        await post('/doc-annotation/status', { path, ids: [annotation.id], status: 'draft' })
+        setPanel({ mode: 'view', annotation: { ...annotation, status: 'draft' }, reply: '', focusReply: true })
+        await refresh()
+      }, [path])
+
+      /** Append a reply to the open annotation's thread. */
+      const addReply = useCallback(async () => {
+        const text = (panel?.reply ?? '').trim()
+        const annotation = panel?.annotation
+        if (text === '' || !annotation) return
+        const result = await post('/doc-annotation/reply', { path, id: annotation.id, text, by: 'user' })
+        if (result.error) {
+          setPanel({ ...panel, error: `回复失败：${result.error}` })
+          return
+        }
+        setPanel({ mode: 'view', annotation: result.annotation, reply: '' })
+        await refresh()
+      }, [panel, path])
+
+      /** Save an edited note on an existing annotation, keeping its anchor. */      const saveEdit = useCallback(async (draft) => {
+        const annotation = draft?.annotation
+        if (!annotation) return
+        const result = await post('/doc-annotation/save', {
+          path,
+          annotation: {
+            id: annotation.id,
+            quote: annotation.quote,
+            note: draft.note ?? '',
+            start: annotation.start,
+            end: annotation.end,
+            line: annotation.line,
+            address: annotation.address,
+            status: annotation.status,
+          },
+        })
+        if (result.error) {
+          setPanel({ ...draft, error: `保存失败：${result.error}` })
+          return
+        }
+        setPanel({ mode: 'view', annotation: result.annotation })
+        await refresh()
+      }, [path])
+
+      const settle = useCallback(async (annotation, status) => {
+        await post('/doc-annotation/status', { path, ids: [annotation.id], status })
+        setPanel(null)
+        await refresh()
+      }, [path])
+
+      const popoverNode = popover
+        ? h('div', {
+          key: 'popover',
+          style: {
+            position: 'fixed', left: popover.x, top: popover.y, zIndex: 60,
+            display: 'flex', gap: 6, padding: '4px 6px', borderRadius: 8,
+            background: C.panel,
+            border: '1px solid ' + C.border,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
+          },
+          onMouseDown: (event) => event.preventDefault(),
+        },
+        h('button', { type: 'button', style: buttonStyle, onClick: quoteSelection }, T.quote),
+        h('button', {
+          key: 'comment',
+          type: 'button',
+          style: buttonStyle,
+          onClick: () => {
+            // Compose in the docked panel, never over the text being annotated.
+            setPanel({ mode: 'compose', quote: popover.quote, start: popover.start, end: popover.end, note: '' })
+            setPopover(null)
+          },
+        }, T.comment))
+        : null
+
+      const panelNode = panel
+        ? h('div', {
+          key: 'panel',
+          style: Object.assign({
+            flex: '0 1 auto', display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '34%', overflow: 'auto',
+            padding: '10px 14px', borderTop: '1px solid ' + C.border,
+            background: C.card, fontSize: 13, lineHeight: 1.5,
+          }, rootStyle()),
+        },
+        h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          h('span', { style: { opacity: 0.7 } },
+            panel.mode === 'compose'
+              ? T.comment
+              : `${T.comment} · ${statusLabel(panel.annotation.status)}`),
+          h('span', { style: { flex: 1 } }),
+          h('button', {
+            type: 'button', style: buttonStyle,
+            onClick: () => { setPanel(null) },
+          }, T.close)),
+        h('blockquote', {
+          key: 'quote',
+          style: { margin: 0, paddingLeft: 8, borderLeft: '2px solid ' + C.border, opacity: 0.8, maxHeight: 60, overflow: 'auto' },
+        }, (panel.mode === 'compose' ? panel.quote : panel.annotation.quote).slice(0, 300)),
+        panel.error
+          ? h('div', {
+            key: 'error',
+            style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary, #b3261e)' },
+          }, panel.error)
+          : null,
+        panel.mode === 'compose' || panel.mode === 'edit'
+          ? h('div', { key: 'compose', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('textarea', {
+              key: 'note',
+              autoFocus: true,
+              placeholder: T.placeholder,
+              value: panel.note ?? '',
+              onChange: (event) => setPanel({ ...panel, note: event.target.value }),
+              onKeyDown: (event) => {
+                // Enter saves, Shift+Enter keeps a newline (the Save button stays).
+                if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.nativeEvent?.isComposing) {
+                  event.preventDefault()
+                  if (panel.mode === 'edit') saveEdit(panel)
+                  else saveComment(panel)
+                }
+              },
+              style: {
+                width: '100%', minHeight: 56, maxHeight: 160, resize: 'vertical', fontSize: 13, padding: 8,
+                borderRadius: 6, border: '1px solid ' + C.border, background: C.panel, color: C.text,
+              },
+            }),
+            (panel.note ?? '') === ''
+              ? h('div', { key: 'hint', style: { fontSize: 11, opacity: 0.5, textAlign: 'right', marginTop: -4 } }, T.saveHint)
+              : null,
+            h('div', { key: 'actions', style: { display: 'flex', gap: 6, justifyContent: 'flex-end' } },
+              h('button', {
+                type: 'button', style: buttonStyle,
+                onClick: () => { setPanel(panel.mode === 'edit' ? { mode: 'view', annotation: panel.annotation } : null) },
+              }, T.cancel),
+              h('button', {
+                type: 'button', style: buttonStyle,
+                onClick: () => (panel.mode === 'edit' ? saveEdit(panel) : saveComment(panel)),
+              }, T.save)))
+          : h('div', { key: 'view', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('div', { key: 'note', style: { whiteSpace: 'pre-wrap' } }, panel.annotation.note || '—'),
+            (panel.annotation.replies ?? []).length > 0
+              ? h('div', { key: 'thread', style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 140, overflow: 'auto' } },
+                (panel.annotation.replies ?? []).map(reply => h('div', {
+                  key: reply.id,
+                  style: {
+                    padding: '5px 8px', borderRadius: 6, whiteSpace: 'pre-wrap',
+                    background: reply.by === 'agent' ? C.panel : 'transparent',
+                    borderLeft: '2px solid ' + (reply.by === 'agent' ? C.border : C.borderSoft),
+                    opacity: reply.by === 'agent' ? 0.95 : 0.85,
+                  },
+                }, h('div', { style: { fontSize: 11, opacity: 0.6, marginBottom: 2 } },
+                  reply.by === 'agent' ? 'AI' : '我', ' · ', String(reply.at ?? '').slice(11, 16)),
+                reply.text)))
+              : null,
+            (() => {
+              const rows = timelineOf(panel.annotation)
+              if (rows.length === 0) return null
+              return h('details', { key: 'timeline', style: { fontSize: 11, opacity: 0.75 } },
+                h('summary', { style: { cursor: 'pointer' } }, `${T.timeline} (${rows.length})`),
+                h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4, paddingLeft: 4 } },
+                  rows.map((row, index) => h('div', { key: `tl${index}` },
+                    h('span', { style: { opacity: 0.6, marginRight: 6 } }, stamp(row.at)),
+                    row.text))))
+            })(),
+            h('textarea', {
+              key: 'reply',
+              autoFocus: panel.focusReply === true,
+              placeholder: T.replyPlaceholder,
+              value: panel.reply ?? '',
+              onChange: (event) => setPanel({ ...panel, reply: event.target.value }),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.nativeEvent?.isComposing) {
+                  event.preventDefault()
+                  addReply()
+                }
+              },
+              style: {
+                width: '100%', minHeight: 40, maxHeight: 120, resize: 'vertical', fontSize: 13, padding: 8,
+                borderRadius: 6, border: '1px solid ' + C.border, background: C.panel, color: C.text,
+              },
+            }),
+            (panel.reply ?? '') === ''
+              ? h('div', { key: 'reply-hint', style: { fontSize: 11, opacity: 0.5, textAlign: 'right', marginTop: -4 } }, T.replyHint)
+              : null,
+            h('div', { key: 'actions', style: { display: 'flex', gap: 6, justifyContent: 'flex-end' } },
+              h('button', { type: 'button', style: buttonStyle, onClick: () => addReply() }, T.reply),
+              h('button', {
+                type: 'button', style: buttonStyle,
+                onClick: () => setPanel({ mode: 'edit', annotation: panel.annotation, note: panel.annotation.note ?? '' }),
+              }, T.edit),
+              panel.annotation.status === 'archived' || panel.annotation.status === 'resolved'
+                ? h('button', {
+                  type: 'button', style: buttonStyle,
+                  onClick: () => continueDiscussion(panel.annotation),
+                }, T.continueDiscussion)
+                : h('button', {
+                  type: 'button', style: buttonStyle,
+                  onClick: () => settle(panel.annotation, 'archived'),
+                }, T.resolve),
+              h('button', {
+                type: 'button',
+                style: buttonStyle,
+                onClick: async () => {
+                  await post('/doc-annotation/delete', { path, ids: [panel.annotation.id] })
+                  setPanel(null)
+                  await refresh()
+                },
+              }, T.remove))))
+        : null
+
+      const body = loaded.status === 'failed'
+        ? h('div', { key: 'failed', style: { opacity: 0.75, fontSize: 13, lineHeight: 1.6, wordBreak: 'break-all' } },
+          h('div', null, `读取失败：${loaded.error || '未知错误'}`),
+          h('button', {
+            type: 'button',
+            style: Object.assign({ marginTop: 8 }, buttonStyle),
+            onClick: () => { try { props.content?.reload?.() } catch { /* no reload handle */ } },
+          }, '重试'))
+        : source === ''
+          ? h('div', { key: 'loading', style: { opacity: 0.6, fontSize: 12, wordBreak: 'break-all' } },
+            `读取中… kind=${content?.kind ?? 'none'} addr=${address ?? 'none'}`)
+          : (() => {
+            try {
+              // Archived annotations stay out of the body, except the one being
+              // jumped to: it must exist to be scrolled to and flashed.
+              return renderDocument(source, annotations.filter(annotation => annotation.status !== 'archived' || annotation.id === props.focusId), openPanel)
+            } catch (error) {
+              return h('div', { key: 'render-error', style: { fontSize: 12, opacity: 0.75 } },
+                `解析失败：${String(error?.message ?? error)}`)
+            }
+          })()
+
+      return h('div', {
+        style: Object.assign({ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }, rootStyle()),
+      },
+      h('div', {
+        key: 'scroll',
+        ref: (element) => { rootRef.current = element; props.scrollportRef?.(element) },
+        style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative', padding: '18px 22px 24px', fontSize: 15, lineHeight: 1.7 },
+      },
+      h('div', {
+        key: 'bar',
+        style: { position: 'sticky', top: 0, zIndex: 5, display: 'flex', justifyContent: 'flex-end', gap: 4, padding: '2px 0 6px' },
+      },
+      iconButton('switch-file', T.switchFile, () => props.onClear?.()),
+      iconButton('annotations', `${T.tab} (${annotations.length})`, () => props.onOpenAnnotations?.(), String(annotations.length))),
+      h('div', { key: 'doc', style: { maxWidth: 760, margin: '0 auto' } }, body)),
+      panelNode,
+      popoverNode)
+    }
+
+    /** The block a comment inserts into the composer. */
+    function commentBlock(annotation) {
+      const head = `## User Comment · ${annotation.id}`
+      const lines = [
+        head,
+        `File: ${annotation.line} 行`,
+        `Quote: ${annotation.quote.replace(/\s+/g, ' ')}`,
+        `Comment: ${annotation.note || '(无备注)'}`,
+      ]
+      return lines.join('\n')
+    }
+
+    function statusLabel(status) {
+      if (status === 'draft') return T.statusDraft
+      if (status === 'sent') return T.statusSent
+      if (status === 'resolved') return T.statusResolved
+      if (status === 'archived') return T.statusArchived
+      return T.statusStale
+    }
+
+    /** Compact local timestamp for a stored ISO string. */
+    function stamp(iso) {
+      if (typeof iso !== 'string' || iso.length < 16) return ''
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      const pad = (value) => String(value).padStart(2, '0')
+      return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+    }
+
+    /**
+     * Every dated event on one annotation, oldest first.
+     * @param annotation - stored annotation.
+     * @returns the timeline rows.
+     */
+    function timelineOf(annotation) {
+      if (!annotation) return []
+      const rows = []
+      if (stamp(annotation.createdAt) !== '') rows.push({ at: annotation.createdAt, text: T.tlCreated })
+      if (stamp(annotation.sentAt) !== '') rows.push({ at: annotation.sentAt, text: T.tlSent })
+      for (const reply of annotation.replies ?? []) {
+        if (stamp(reply.at) === '') continue
+        rows.push({ at: reply.at, text: `${reply.by === 'agent' ? 'AI' : '我'}：${String(reply.text ?? '').slice(0, 40)}` })
+      }
+      if (stamp(annotation.resolvedAt) !== '' && annotation.status === 'resolved') rows.push({ at: annotation.resolvedAt, text: T.tlResolved })
+      if (stamp(annotation.archivedAt) !== '' && annotation.status === 'archived') rows.push({ at: annotation.archivedAt, text: T.tlArchived })
+      return rows.sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    }
+
+    /** One muted line summarising an annotation's history for the list. */
+    function timelineSummary(annotation) {
+      const parts = []
+      if (stamp(annotation.createdAt) !== '') parts.push(`${T.tlCreated} ${stamp(annotation.createdAt)}`)
+      const replies = (annotation.replies ?? []).length
+      if (replies > 0) parts.push(`${replies} 次回复`)
+      if (annotation.status === 'archived' && stamp(annotation.archivedAt) !== '') parts.push(`${T.tlArchived} ${stamp(annotation.archivedAt)}`)
+      else if (annotation.status === 'resolved' && stamp(annotation.resolvedAt) !== '') parts.push(`${T.tlResolved} ${stamp(annotation.resolvedAt)}`)
+      return parts.join(' · ')
+    }
+
+    /** Small icon-button shell matching the host toolbar controls. */
+    function iconButton(name, title, onClick, badge) {
+      const glyphs = {
+        'switch-file': [h('path', { key: 'a', d: 'M4 2.5h5l3 3v8h-8z' }), h('path', { key: 'b', d: 'M9 2.5v3h3' })],
+        annotations: [h('path', { key: 'a', d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' })],
+        comment: [h('path', { key: 'a', d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' }), h('path', { key: 'b', d: 'M5 6h6M5 8h4' })],
+      }
+      return h('button', {
+        key: name,
+        type: 'button',
+        title,
+        'aria-label': title,
+        onClick,
+        style: {
+          position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          width: 24, height: 24, padding: 0, borderRadius: 6, cursor: 'pointer',
+          border: '1px solid transparent', background: 'transparent', color: C.text,
+        },
+      },
+      h('svg', {
+        viewBox: '0 0 16 16', width: 15, height: 15, fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.3, strokeLinejoin: 'round', strokeLinecap: 'round', 'aria-hidden': true,
+      }, glyphs[name] ?? glyphs.comment),
+      badge !== undefined && Number(badge) > 0
+        ? h('span', {
+          key: 'badge',
+          style: {
+            position: 'absolute', top: -2, right: -2, minWidth: 12, height: 12, padding: '0 3px',
+            borderRadius: 6, fontSize: 9, lineHeight: '12px', textAlign: 'center',
+            background: C.control, border: '1px solid ' + C.border,
+          },
+        }, badge)
+        : null)
+    }
+
+    const buttonStyle = {
+      padding: '4px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 12,
+      border: '1px solid ' + C.border,
+      background: C.control,
+      color: C.text,
+      colorScheme,
+    }
+
+    // ------------------------------------------------------------ the tab
+
+    /** The most recent session id seen by the composer dock. */
+    let lastSessionId = ''
+
+    /** Last document address anyone opened, so the list can go back to it. */
+    let lastDocumentAddress = ''
+
+    function AnnotationsTab(props) {
+      const [, force] = useState(0)
+      useEffect(() => subscribe('*', () => force(n => n + 1)), [])
+      useEffect(() => { if (store.status === 'idle') refresh() }, [])
+      const sessionId = props.sessionId ?? lastSessionId
+      const [showArchived, setShowArchived] = useState(false)
+      const [groupByFile, setGroupByFile] = useState(false)
+      const all = allAnnotations()
+      const archivedCount = all.filter(row => row.annotation.status === 'archived').length
+      const rows = showArchived ? all : all.filter(row => row.annotation.status !== 'archived')
+      const openActive = h('div', { key: 'head', style: Object.assign({ padding: '8px 12px 0', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }, rootStyle()) },
+        h('button', { type: 'button', style: buttonStyle, title: '回到上一个文档（多级后退）', onClick: () => props.onOpenActive?.() },
+          '返回'),
+        archivedCount > 0
+          ? h('button', {
+            type: 'button', style: buttonStyle,
+            onClick: () => setShowArchived(value => !value),
+          }, showArchived ? `${T.hideArchived} (${archivedCount})` : `${T.showArchived} (${archivedCount})`)
+          : null,
+        h('label', {
+          style: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, opacity: 0.75, cursor: 'pointer' },
+        },
+        h('input', {
+          type: 'checkbox',
+          checked: groupByFile,
+          onChange: (event) => setGroupByFile(event.target.checked),
+        }),
+        T.groupByFile))
+      if (rows.length === 0) {
+        return h('div', { style: Object.assign({ display: 'flex', flexDirection: 'column', gap: 10 }, rootStyle()) },
+          openActive,
+          h('div', { style: { padding: '0 16px', opacity: 0.65, fontSize: 13 } }, T.empty))
+      }
+      const renderRow = ({ path, annotation }) => h('div', {
+        key: `${path}:${annotation.id}`,
+        style: {
+          padding: 10, borderRadius: 8, fontSize: 13, lineHeight: 1.55,
+          border: '1px solid ' + C.borderSoft,
+          background: C.card,
+        },
+      },
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, opacity: 0.7, fontSize: 12 } },
+        h('span', null, `${path.split(/[\\/]/).pop()} · ${annotation.line} 行`),
+        h('span', null, statusLabel(annotation.status))),
+      h('div', { style: { margin: '6px 0', opacity: 0.8, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } }, annotation.quote),
+      h('div', null, annotation.note || '—'),
+      h('div', { style: { marginTop: 4, fontSize: 11, opacity: 0.6 } }, timelineSummary(annotation)),
+      h('div', { style: { display: 'flex', gap: 6, marginTop: 8 } },
+        h('button', {
+          type: 'button', style: buttonStyle,
+          onClick: () => {
+            const address = annotation.address || `dsh-resource://file/session/${sessionId}/${encodeURI(path)}`
+            props.onOpen?.(address, annotation.id)
+          },
+        }, '跳转'),
+        h('button', {
+          type: 'button', style: buttonStyle,
+          onClick: async () => {
+            const next = annotation.status === 'archived' || annotation.status === 'resolved' ? 'draft' : 'archived'
+            await post('/doc-annotation/status', { path, ids: [annotation.id], status: next })
+            await refresh()
+          },
+        }, annotation.status === 'archived' || annotation.status === 'resolved' ? T.continueDiscussion : T.resolve),
+        h('button', { type: 'button', style: buttonStyle, onClick: async () => { await post('/doc-annotation/delete', { path, ids: [annotation.id] }); await refresh() } }, T.remove)))
+
+      // Grouped view: one section per file, in stored order.
+      const body = groupByFile
+        ? (() => {
+          const groups = new Map()
+          for (const row of rows) {
+            if (!groups.has(row.path)) groups.set(row.path, [])
+            groups.get(row.path).push(row)
+          }
+          return Array.from(groups.entries()).map(([filePath, fileRows]) => h('div', {
+            key: `group:${filePath}`,
+            style: { display: 'flex', flexDirection: 'column', gap: 8 },
+          },
+          h('div', { style: { fontSize: 11, opacity: 0.65, margin: '6px 2px 0' } },
+            `${filePath} · ${fileRows.length}`),
+          fileRows.map(renderRow)))
+        })()
+        : rows.map(renderRow)
+
+      return h('div', { style: Object.assign({ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8, overflow: 'auto', height: '100%' }, rootStyle()) },
+        openActive,
+        body)
+    }
+
+    // ------------------------------------------------------------ the dock
+
+    /** One automatic reopen per page load. */
+    let autoOpened = false
+
+    /** Composer actions per session, so the renderer can insert quotes. */
+    const actionsBySession = new Map()
+
+    function inputActionsFor(sessionId) {
+      return actionsBySession.get(sessionId)
+    }
+
+    function Dock(props) {
+      const { inputActions, useInput } = props
+      const sessionId = props.sessionId ?? props.session?.id ?? ''
+      if (sessionId) lastSessionId = sessionId
+      useEffect(() => {
+        if (!sessionId || !inputActions) return undefined
+        actionsBySession.set(sessionId, inputActions)
+        return () => { if (actionsBySession.get(sessionId) === inputActions) actionsBySession.delete(sessionId) }
+      }, [sessionId, inputActions])
+
+      const draft = useInput ? useInput(s => s.draft) : ''
+      const phase = useInput ? useInput(s => s.phase) : 'plain'
+      const [, force] = useState(0)
+      useEffect(() => subscribe('*', () => force(n => n + 1)), [])
+      useEffect(() => { if (store.status === 'idle') refresh() }, [])
+
+      const [hidden, setHidden] = useState(false)
+      const [sendError, setSendError] = useState('')
+      const pending = allAnnotations().filter(row => row.annotation.status === 'draft')
+      const previousPhase = useRef(phase)
+      const previousDraft = useRef(draft)
+
+      useEffect(() => {
+        const wasSending = previousPhase.current === 'sending'
+        const nowSending = phase === 'sending'
+        previousPhase.current = phase
+        previousDraft.current = draft
+        if (!nowSending || wasSending) return
+        if (pending.length === 0) return
+        void (async () => {
+          for (const row of pending) {
+            if (store.settings.clearOnSend) await post('/doc-annotation/delete', { path: row.path, ids: [row.annotation.id] })
+            else await post('/doc-annotation/status', { path: row.path, ids: [row.annotation.id], status: 'sent' })
+          }
+          await refresh()
+        })()
+      }, [phase, pending.length, draft])
+
+      useEffect(() => {
+        if (autoOpened) return
+        if (store.status !== 'ready') return
+        const first = allAnnotations().find(row => row.annotation.address)
+        if (!first) return
+        autoOpened = true
+        props.onAutoOpen?.(first.annotation.address)
+      }, [store.status])
+
+      useEffect(() => { if (pending.length > 0) setHidden(false) }, [pending.length])
+
+      if (pending.length === 0 || hidden) {
+        // No pending annotation, but say when the last batch went out: in
+        // context mode there is no chat bubble, so this is the only receipt.
+        const delivery = store.lastDelivery
+        if (!delivery || typeof delivery.at !== 'string') return null
+        const at = delivery.at.slice(11, 16)
+        return h('div', {
+          style: Object.assign({
+            display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px', margin: '0 0 4px',
+            fontSize: 11, borderRadius: 6, opacity: 0.7, color: C.text,
+          }, rootStyle()),
+        }, `上一条消息已附带 ${delivery.count} 条批注 · ${at}`)
+      }
+      return h('div', {
+        style: Object.assign({
+          display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', margin: '0 0 6px',
+          fontSize: 12, borderRadius: 8, color: C.text,
+          border: '1px solid ' + C.borderSoft,
+          background: C.card,
+        }, rootStyle()),
+      },
+      h('span', { style: { flex: 1 } }, sendError || T.pending(pending.length)),
+      h('button', {
+        type: 'button',
+        style: buttonStyle,
+        onClick: async () => {
+          if (!sessionId) {
+            setSendError('没有会话，无法发送')
+            return
+          }
+          setSendError('')
+          const result = await post('/doc-annotation/send', { session: sessionId })
+          if (result && result.error) {
+            setSendError(`发送失败：${result.error}`)
+            return
+          }
+          await refresh()
+        },
+      }, '立即发送'),
+      h('button', { type: 'button', style: buttonStyle, onClick: () => setHidden(true) }, T.skip))
+    }
+
+    // ------------------------------------------------- document tab state
+
+    /** Address of the file the annotated document tab should show. */
+    const view = { address: '', focusId: '', listeners: new Set() }
+
+    /** Addresses visited before the current one, newest last. */
+    const viewHistory = []
+
+    /**
+     * Switch the document tab to an address and notify mounted bodies.
+     * @param address - document address.
+     * @param focusId - annotation to scroll to and flash, when jumping.
+     * @param record - whether this move joins the back stack.
+     */
+    function openView(address, focusId, record = true) {
+      const next = typeof address === 'string' ? address : ''
+      if (record && next !== '' && view.address !== '' && next !== view.address) {
+        viewHistory.push(view.address)
+        if (viewHistory.length > 50) viewHistory.shift()
+      }
+      if (next !== '') lastDocumentAddress = next
+      view.address = next
+      view.focusId = typeof focusId === 'string' ? focusId : ''
+      for (const listener of view.listeners) listener()
+    }
+
+    /**
+     * Step back one document.
+     * @returns true when a previous document was restored.
+     */
+    function goBackView() {
+      const previous = viewHistory.pop()
+      if (previous === undefined || previous === '') return false
+      openView(previous, '', false)
+      return true
+    }
+
+    /**
+     * Self-loading document body for our own tab.
+     *
+     * The built-in preview keeps its own renderer; this tab reads the file and
+     * renders it with our Markdown pass so highlights and the selection popover
+     * live in our own DOM.
+     */
+    function DocPane(props) {
+      const [, force] = useState(0)
+      useEffect(() => {
+        const listener = () => force(n => n + 1)
+        view.listeners.add(listener)
+        return () => view.listeners.delete(listener)
+      }, [])
+      const address = view.address
+      const [typed, setTyped] = useState('')
+      const [state, setState] = useState({ status: 'idle', text: '', error: '' })
+      useEffect(() => {
+        if (!address) return undefined
+        let cancelled = false
+        setState({ status: 'loading', text: '', error: '' })
+        void (async () => {
+          const relative = pathOf(address)
+          let text = ''
+          let failure = ''
+          // The Host resolves a relative path against the registered workspace
+          // roots and reports the workspace-relative form back, which is the key
+          // annotations are stored under.
+          let keyPath = relative
+          // Prefer the Host's absolute-path reader: it answers immediately and
+          // never depends on the addressed Session being mounted in this
+          // process. Relative workspace paths fall through to the Session read.
+          try {
+            const response = await fetch(`${apiBase()}/doc-annotation/read?path=${encodeURIComponent(relative)}`)
+            const body = await response.json().catch(() => ({}))
+            if (response.ok && typeof body.text === 'string') {
+              text = body.text
+              if (typeof body.relative === 'string' && body.relative !== '') keyPath = body.relative
+            } else if (typeof body.error === 'string' && !/absolute/i.test(body.error)) failure = body.error
+          } catch { /* ignore and try the Session read */ }
+          if (text === '') {
+            try {
+              text = decodeText(await within(props.readBytes(sessionOf(address), relative), 8000))
+            } catch (error) {
+              failure = failure || String(error?.message ?? error)
+            }
+          }
+          if (cancelled) return
+          if (text === '') setState({ status: 'failed', text: '', error: failure || '文件内容为空', keyPath: '' })
+          else setState({ status: 'ready', text, error: '', keyPath })
+        })()
+        return () => { cancelled = true }
+      }, [address])
+
+      if (!address) {
+        return h('div', { style: Object.assign({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, lineHeight: 1.7 }, rootStyle()) },
+          h('div', { style: { opacity: 0.75 } },
+            T.pathHint),
+          h('div', { style: { display: 'flex', gap: 8 } },
+            h('input', {
+              value: typed,
+              placeholder: 'paper/稿件.md',
+              onChange: (event) => setTyped(event.target.value),
+              onKeyDown: (event) => { if (event.key === 'Enter') props.onOpenPath?.(typed) },
+              style: {
+                flex: 1, padding: '6px 8px', borderRadius: 6, fontSize: 13, color: C.text,
+                border: '1px solid ' + C.border,
+                background: 'transparent',
+              },
+            }),
+            h('button', { type: 'button', style: buttonStyle, onClick: () => props.onOpenPath?.(typed) }, '打开')),
+          h('div', { style: { opacity: 0.55, fontSize: 12 } }, `session=${lastSessionId || '未知'}`))
+      }
+      if (state.status === 'failed') {
+        return h('div', { style: Object.assign({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }, rootStyle()) },
+          h('div', { style: { opacity: 0.85, wordBreak: 'break-all' } }, `读取失败：${state.error}`),
+          h('button', { type: 'button', style: buttonStyle, onClick: () => openView('') }, T.switchFile))
+      }
+      if (state.status !== 'ready') {
+        return h('div', { style: Object.assign({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, opacity: 0.7 }, rootStyle()) },
+          h('div', null, `读取中… ${address}`),
+          h('button', { type: 'button', style: buttonStyle, onClick: () => openView('') }, T.switchFile))
+      }
+      return h(AnnotatedView, {
+        content: { kind: 'text', text: state.text },
+        resourceAddress: address,
+        pathOverride: state.keyPath || undefined,
+        focusId: view.focusId,
+        readBytes: props.readBytes,
+        onOpenAnnotations: props.onOpenAnnotations,
+        onClear: () => openView(''),
+        scrollportRef: () => {},
+      })
+    }
+
+    // ---------------------------------------------------------------- apply
+
+    return {
+      inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'remote', 'remote.workspaceFiles'],
+      apply(ctx) {
+        /** Open the annotated document tab for one file address. */
+        const showDocument = (address, focusId) => {
+          openView(address, focusId)
+          try { ctx.sidebarRight.openTab('annotated') } catch { /* sidebar not mounted */ }
+        }
+
+        // Header action inside the built-in preview: hand the current file to
+        // our own document tab.
+        ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({
+          name: 'sidebar.right.tab.document.actions',
+          id: 'doc-annotation-open',
+          order: 10,
+        }, (props) => iconButton('comment', T.annotatedView, () => {
+          const session = props.session?.id ?? props.sessionId ?? lastSessionId
+          if (!session || !props.absolutePath) return
+          showDocument(`dsh-resource://file/session/${session}/${encodeURI(props.absolutePath.replace(/\\/g, '/'))}`)
+        }))), 'doc-annotation: preview header action')
+
+        ctx.effect(() => ctx.sidebarRightTabs.register({
+          id: ANNOTATED_ID,
+          kind: 'annotated',
+          title: () => T.annotatedView,
+          guide: [{ id: 'annotated', title: () => T.annotatedView }],
+        }), 'doc-annotation: annotated tab type')
+
+        ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab',
+          key: ANNOTATED_ID,
+        }, (props) => h(DocPane, Object.assign({}, props, {
+          readBytes: (sessionId, path, signal) => ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, signal),
+          onOpenPath: (typed) => {
+            const relative = String(typed ?? '').trim()
+            if (!relative || !lastSessionId) return
+            showDocument(`dsh-resource://file/session/${lastSessionId}/${encodeURI(relative)}`)
+          },
+          onOpenAnnotations: () => { try { ctx.sidebarRight.openTab('annotations') } catch { /* no sidebar yet */ } },
+        })))), 'doc-annotation: annotated tab body')
+
+        ctx.effect(() => ctx.sidebarRightTabs.register({
+          id: TAB_ID,
+          kind: 'annotations',
+          title: () => T.tab,
+          guide: [{ id: 'annotations', title: () => T.tab }],
+        }), 'doc-annotation: annotations tab type')
+
+        ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab',
+          key: TAB_ID,
+        }, (props) => h(AnnotationsTab, Object.assign({}, props, {
+          onOpen: (address, focusId) => {
+            try { showDocument(address, focusId) } catch { /* address or session gone */ }
+          },
+          onOpenActive: () => {
+            try {
+              // 0) one step back in the document history
+              if (goBackView()) return
+              // 1) the document most recently opened in this window
+              if (lastDocumentAddress !== '') {
+                showDocument(lastDocumentAddress)
+                return
+              }
+              // 2) otherwise the first annotated file, so the button always
+              //    has an effect instead of silently doing nothing
+              const first = allAnnotations().find(row => row.annotation.status !== 'archived')
+              if (first !== undefined) {
+                const address = first.annotation.address
+                  || (lastSessionId !== '' ? `dsh-resource://file/session/${lastSessionId}/${encodeURI(first.path)}` : '')
+                if (address !== '') {
+                  showDocument(address)
+                  return
+                }
+              }
+              // 3) last resort: whatever document the sidebar currently shows
+              const record = ctx.sidebarRight.active()
+              const candidate = record?.contentId ?? record?.address ?? record?.uri
+              if (typeof candidate === 'string' && candidate.startsWith('dsh-resource://')) showDocument(candidate)
+            } catch { /* no active tab */ }
+          },
+        })))), 'doc-annotation: annotations tab body')
+
+        ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock',
+          id: 'doc-annotation-dock',
+          order: 20,
+        }, (props) => h(Dock, Object.assign({}, props, {
+          onAutoOpen: (address) => {
+            openView(address)
+            try { ctx.sidebarRight.openTab('annotated') } catch { /* sidebar not mounted */ }
+          },
+        })))), 'doc-annotation: composer dock')
+
+        void refresh().then(() => {
+          // Reopen the last annotated document so a reload lands back in the
+          // view that can show its highlights.
+          const first = allAnnotations().find(row => row.annotation.address)
+          if (!first) return
+          openView(first.annotation.address)
+          try { ctx.sidebarRight.openTab('annotated') } catch { /* sidebar not mounted */ }
+        })
+      },
+    }
+  },
+})
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

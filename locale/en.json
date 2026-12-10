@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "title": "Document annotations",
+    "description": "Quote (copy) a passage or leave an inline comment on a Markdown draft from the right sidebar; the annotations tool lets the agent read and resolve them.",
+    "detail": "docs/DETAIL.md"
+  },
+  "quote": "Quote",
+  "comment": "Comment",
+  "save": "Save",
+  "cancel": "Cancel",
+  "tab": "Annotations",
+  "empty": "No annotations yet. Select text in a Markdown preview to add one.",
+  "pending": "{count} annotation(s) will go out with this message",
+  "view": "View",
+  "skip": "Not this time",
+  "resolve": "Resolve",
+  "delete": "Delete",
+  "jump": "Jump",
+  "annotatedView": "Annotated view",
+  "switchHint": "Switch back with the viewer menu in the document toolbar.",
+  "draftBadge": "draft",
+  "sentBadge": "sent",
+  "resolvedBadge": "resolved",
+  "staleBadge": "stale",
+  "unresolve": "Unresolve",
+  "edit": "Edit",
+  "close": "Close"
+}

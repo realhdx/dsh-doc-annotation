@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "title": "文档批注",
+    "description": "在右侧栏看稿时选中文字即可引用（复制）或就地留下批注；agent 通过 annotations 工具读取并逐条解决。",
+    "detail": "docs/DETAIL.md"
+  },
+  "quote": "引用",
+  "comment": "批注",
+  "save": "保存",
+  "cancel": "取消",
+  "tab": "批注",
+  "empty": "还没有批注。在 Markdown 预览里选中一段文字即可添加。",
+  "pending": "{count} 条批注将随本条消息发出",
+  "view": "查看",
+  "skip": "本次不带",
+  "resolve": "解决",
+  "delete": "删除",
+  "jump": "跳转",
+  "annotatedView": "批注视图",
+  "switchHint": "可在文档工具栏的视图菜单切回内置预览。",
+  "draftBadge": "待发",
+  "sentBadge": "已发",
+  "resolvedBadge": "已解决",
+  "staleBadge": "原文已变",
+  "unresolve": "取消解决",
+  "edit": "编辑",
+  "close": "关闭"
+}
