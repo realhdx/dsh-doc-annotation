@@ -1,10 +1,8 @@
-# dsh-doc-annotation — inline document annotations for DeepSeek Harness
+# dsh-doc-annotation: inline document annotations for DeepSeek Harness
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-An agent can turn out ten drafts a night; getting a draft written is no longer the problem. The fine pass is — saying which sentence is wrong and how it should read, precisely enough that the other side can find it and fix it.
-
-Which feels odd: I am nominally the client here — the agent writes, the agent revises — yet the work I actually do is translating the request into something it can act on, like the contractor on call, explaining "that sentence in the third paragraph" one more time.
+An agent can turn out ten drafts a night, so getting words on the page is no longer the problem, and the fine pass is: which sentence is wrong, and how should it read, put plainly enough for the other side to find it and fix it. The agent does the writing and the revising, yet my day goes into translating the request, pointing at "that sentence in the third paragraph" one more time, which is no way to spend an afternoon.
 
 Paper had already solved this: the margin note. The comment sits beside the text, the position itself carries the context, and who said what where is obvious without a separate conversation explaining it.
 
@@ -61,7 +59,7 @@ Full reference: [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Where annotations live
 
-`<profile>/storage/doc-annotation/annotations.json`. Nothing is written into the workspace or committed to version control, and the data stays on that machine — it does not travel with the repository or the plugin folder.
+`<profile>/storage/doc-annotation/annotations.json`. Nothing is written into the workspace or committed to version control, and the data stays on that machine; it does not travel with the repository or the plugin folder.
 
 ## Known limitations
 
@@ -88,4 +86,7 @@ tools/backfill-archived-at.mjs one-off migration for old archived records
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
+
+
+
