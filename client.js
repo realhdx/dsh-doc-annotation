@@ -2454,6 +2454,9 @@ window.__ModuleLoader__.load({
     }
 
     /** One-line description of a parked annotation for the dock list. */
+    /** Annotation ids already inserted into the composer (survives dock remounts). */
+    const insertedBlocks = new Set()
+
     function summariseRow(row) {
       const where = row.annotation.kind === 'region'
         ? `第 ${row.annotation.page ?? 1} 页`
@@ -2521,73 +2524,113 @@ window.__ModuleLoader__.load({
       // One row, always rendered. The pending extras are chosen by a boolean
       // instead of an early return: an early return is what made the whole dock
       // disappear whenever annotations were queued.
-      // Single row, always rendered. One switch decides whether the blocks ride
-      // the next message; the list picks which ones; nothing is duplicated.
+      // Single row, always rendered. The switch is the master control, each list
+      // item toggles on its own, and every change applies immediately — no
+      // "apply" step.
+      // Insert the pending blocks once when the dock first sees them: the
+      // switch defaults to on, so the composer must already carry them.
+      const primed = useRef(false)
+      useEffect(() => {
+        if (primed.current || pending.length === 0) return
+        primed.current = true
+        setChosen(new Set(pending.map(row => row.annotation.id)))
+        if (!insertOn) return
+        for (const row of pending) {
+          const id = row.annotation.id
+          if (insertedBlocks.has(id)) continue
+          const block = commentBlock(row.annotation)
+          if (draft.includes(block)) { insertedBlocks.add(id); continue }
+          insertedBlocks.add(id)
+          const actionsApi = inputActions ?? inputActionsFor(sessionId)
+          if (actionsApi) actionsApi.insertQuote(block)
+        }
+      }, [pending.length])
+
       const showPending = pending.length > 0 && !hidden
       const delivery = store.lastDelivery
       const receipt = delivery && typeof delivery.at === 'string'
         ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
         : '批注视图'
-      const insertRows = (rows) => {
+      const insertOne = (row) => {
+        const id = row.annotation.id
+        if (insertedBlocks.has(id)) return
+        const block = commentBlock(row.annotation)
+        // The composer survives restarts: never add a block that is already there.
+        if (draft.includes(block)) { insertedBlocks.add(id); return }
+        insertedBlocks.add(id)
         const actionsApi = inputActions ?? inputActionsFor(sessionId)
-        if (!actionsApi) return
-        for (const row of rows) actionsApi.insertQuote(commentBlock(row.annotation))
+        if (actionsApi) actionsApi.insertQuote(block)
       }
       const removeRows = (rows) => {
         const actionsApi = inputActions ?? inputActionsFor(sessionId)
         if (!actionsApi || typeof actionsApi.setDraft !== 'function') return
         let nextDraft = draft
-        for (const row of rows) nextDraft = nextDraft.split(commentBlock(row.annotation)).join('')
+        for (const row of rows) {
+          insertedBlocks.delete(row.annotation.id)
+          nextDraft = nextDraft.split(commentBlock(row.annotation)).join('')
+        }
         actionsApi.setDraft(nextDraft)
       }
-      const chosenRows = () => pending.filter(row => chosen.has(row.annotation.id))
-      const flipSwitch = () => {
+      const toggleRow = (row) => {
+        const id = row.annotation.id
+        const wasChosen = chosen.has(id)
+        setChosen((current) => {
+          const next = new Set(current)
+          if (next.has(id)) next.delete(id)
+          else next.add(id)
+          return next
+        })
+        if (wasChosen) {
+          removeRows([row])
+          if (!chosen.size || chosen.size === 1) setInsertOn(false)
+          return
+        }
+        insertOne(row)
+        setInsertOn(true)
+      }
+      const masterSwitch = () => {
         const next = !insertOn
         setInsertOn(next)
-        if (next) insertRows(chosenRows())
-        else removeRows(pending)
+        setChosen(next ? new Set(pending.map(row => row.annotation.id)) : new Set())
+        if (next) {
+          for (const row of pending) {
+            if (chosen.has(row.annotation.id)) continue
+            insertOne(row)
+          }
+        } else removeRows(pending)
       }
       const listRows = pending.map((row) => h('label', {
         key: row.annotation.id,
-        style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '1px 0' },
+        style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '0' },
       },
       h('input', {
         type: 'checkbox',
         checked: chosen.has(row.annotation.id),
-        onChange: () => {
-          setChosen((current) => {
-            const next = new Set(current)
-            if (next.has(row.annotation.id)) next.delete(row.annotation.id)
-            else next.add(row.annotation.id)
-            return next
-          })
-        },
-        style: { width: 12, height: 12, cursor: 'pointer' },
+        onChange: () => toggleRow(row),
+        style: { width: 12, height: 12, cursor: 'pointer', margin: 0 },
       }),
       h('span', {
-        style: { opacity: 0.85, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+        style: { opacity: 0.8, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
       }, summariseRow(row))))
       return h('div', {
         style: Object.assign({
-          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '6px 10px', margin: '0 0 6px',
-          fontSize: 12, borderRadius: 8, color: C.text,
-          border: '1px solid ' + C.borderSoft,
-          background: C.card,
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '2px 8px', margin: '0 0 4px',
+          fontSize: 11, borderRadius: 6, color: C.text,
         }, rootStyle()),
       },
       showPending
-        ? h('label', { key: 'switch', style: { display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' } },
+        ? h('label', { key: 'switch', style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none' } },
           h('input', {
             type: 'checkbox',
             checked: insertOn,
-            onChange: flipSwitch,
-            style: { width: 14, height: 14, cursor: 'pointer' },
+            onChange: masterSwitch,
+            style: { width: 12, height: 12, cursor: 'pointer', margin: 0 },
           }),
-          h('span', { style: { fontWeight: insertOn ? 600 : 400, opacity: insertOn ? 1 : 0.65 } },
+          h('span', { style: { fontWeight: insertOn ? 600 : 400, opacity: insertOn ? 1 : 0.6 } },
             insertOn ? T.insertOn : T.insertOff))
-        : h('span', { key: 'entry-label', style: { opacity: 0.7 } }, receipt),
+        : h('span', { key: 'entry-label', style: { opacity: 0.6 } }, receipt),
       showPending
-        ? h('span', { key: 'hint', style: { flex: 1, opacity: 0.7 } },
+        ? h('span', { key: 'hint', style: { flex: 1, opacity: 0.55 } },
           sendError || (insertOn ? T.insertHintOn : T.insertHintOff))
         : h('span', { key: 'spacer', style: { flex: 1 } }),
       showPending
@@ -2595,27 +2638,23 @@ window.__ModuleLoader__.load({
           key: 'list',
           type: 'button',
           title: expanded ? T.hideList : `${T.showList} (${pending.length})`,
-          style: Object.assign({ padding: '0 6px', lineHeight: '16px' }, buttonStyle),
+          style: {
+            background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit',
+            opacity: 0.8, padding: '1px 8px', fontSize: 15, lineHeight: '20px', fontWeight: 700,
+          },
           onClick: () => {
             const next = !expanded
             setExpanded(next)
             if (next) setChosen(new Set(pending.map(row => row.annotation.id)))
           },
-        }, expanded ? '▾' : '▸')
+        }, expanded ? '▼' : '▶')
         : null,
       iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()),
       showPending && expanded
         ? h('div', {
           key: 'list-body',
-          style: { flexBasis: '100%', display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 },
-        },
-        listRows,
-        h('div', { style: { display: 'flex', gap: 6, marginTop: 2 } },
-          h('button', {
-            type: 'button',
-            style: Object.assign({ padding: '1px 6px', fontSize: 11 }, buttonStyle),
-            onClick: () => { setInsertOn(true); insertRows(chosenRows()); removeRows(pending.filter(row => !chosen.has(row.annotation.id))) },
-          }, T.applyChosen)))
+          style: { flexBasis: '100%', display: 'flex', flexDirection: 'column', gap: 1, marginTop: 2 },
+        }, listRows)
         : null)
     }
 
