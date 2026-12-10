@@ -4,7 +4,7 @@
 
 An agent can turn out ten drafts a night, so the drafting is settled; the fine pass is not. Which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent writes, the agent revises, and I spend the day translating the request, gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". The tool improved, yet my work grew more fiddly, less efficient, and worth less than what the tool itself produces. Am I using the tool, or is it using me, and who is really doing the creating?
 
-Leave the value question aside for now. As for how to say what needs changing, **the answer was already written in the margin, in the age of paper**: the note sits beside the sentence that needs it, the position itself carries the context, and who said what where is obvious without a separate conversation.
+I cannot settle who is really in charge, but how to say what needs changing **was answered in the margin long before software**: the note sits beside the sentence that needs it, the position itself carries the context, and who said what where is obvious without a separate conversation.
 
 dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
@@ -81,6 +81,7 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
