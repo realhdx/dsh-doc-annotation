@@ -96,11 +96,13 @@ docs/AI-DEPLOY.md     交给 AI 的部署指南
 tools/parse-smoke.mjs 解析器与主题变量回归自检
 tools/format-matrix.mjs 12 种格式 × 各功能的自动化矩阵（自清理，不污染会话）
 tools/backfill-archived-at.mjs 旧记录时间戳补全
+tools/restart-and-wake.ps1 自重启并唤醒会话（见 docs/RESTART-TOOL.md）
 ```
 
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
 
 
 

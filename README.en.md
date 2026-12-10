@@ -95,11 +95,13 @@ docs/CONFIG.md        every configuration key
 docs/AI-DEPLOY.md     unattended install guide for an agent
 tools/parse-smoke.mjs parser and theme-token regression check
 tools/backfill-archived-at.mjs one-off migration for old records
+tools/restart-and-wake.ps1 restarts DSH and wakes a session (see docs/RESTART-TOOL.md)
 ```
 
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
