@@ -4,7 +4,7 @@
 
 An agent can turn out ten drafts a night; getting a draft written is no longer the problem. The fine pass is — saying which sentence is wrong and how it should read, precisely enough that the other side can find it and fix it.
 
-Which produces an odd division of labour: the agent writes, and I end up as the client for my own paper — pointing at "that sentence in the third paragraph", pasting the fragment again, then checking whether it edited the place I meant. More effort goes into explaining than into revising.
+Which feels odd: I am nominally the client here — the agent writes, the agent revises — yet the work I actually do is translating the request into something it can act on, like the contractor on call, explaining "that sentence in the third paragraph" one more time.
 
 Paper had already solved this: the margin note. The comment sits beside the text, the position itself carries the context, and who said what where is obvious without a separate conversation explaining it.
 
