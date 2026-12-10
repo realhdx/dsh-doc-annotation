@@ -1108,6 +1108,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Visible characters of a LaTeX fragment with their source offsets, used to
+     * map the KaTeX output back to the formula source.
+     * @param latex - the formula source.
+     * @param base - source offset of the fragment start.
+     */
+    function latexVisible(latex, base) {
+      const out = []
+      let index = 0
+      while (index < latex.length) {
+        const char = latex[index]
+        if (char === '\\') {
+          index += 1
+          while (index < latex.length && /[A-Za-z]/.test(latex[index])) index += 1
+          continue
+        }
+        if ('${}_^&'.includes(char)) { index += 1; continue }
+        if (/\s/.test(char)) { index += 1; continue }
+        out.push({ char, offset: base + index })
+        index += 1
+      }
+      return out
+    }
+
+    /**
      * Wrap each text node with its source offsets and paint annotated ranges.
      *
      * Mapping is per block: every rendered block carries the source range it
@@ -1179,6 +1203,39 @@ window.__ModuleLoader__.load({
         pointers.set(block, pointer)
         textOffsetMaps.set(textNode, offsets)
       }
+      // Formula interiors: map the KaTeX text against the formula's own source
+      // slice, so a selection inside a formula gets precise offsets instead of
+      // always covering the whole expression.
+      for (const mathNode of Array.from(container.querySelectorAll('[data-ms][data-me]'))) {
+        const ms = Number(mathNode.getAttribute('data-ms'))
+        const me = Number(mathNode.getAttribute('data-me'))
+        if (!Number.isFinite(ms) || !Number.isFinite(me) || me <= ms) continue
+        const visible = latexVisible(source.slice(ms, me), ms)
+        let pointer = 0
+        const mathWalker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, null)
+        let mathText = mathWalker.nextNode()
+        while (mathText) {
+          const chars = Array.from(mathText.nodeValue ?? '')
+          if (chars.length > 0) {
+            const offsets = []
+            for (const char of chars) {
+              const from = pointer
+              let guard = 0
+              while (pointer < visible.length && visible[pointer].char !== char && guard < 24) { pointer += 1; guard += 1 }
+              if (pointer < visible.length && visible[pointer].char === char) {
+                offsets.push(visible[pointer].offset)
+                pointer += 1
+              } else {
+                pointer = from
+                offsets.push(visible[from] !== undefined ? visible[from].offset : me)
+              }
+            }
+            textOffsetMaps.set(mathText, offsets)
+          }
+          mathText = mathWalker.nextNode()
+        }
+      }
+
       const paint = (textNode, from, to, annotation) => {
         const map = textOffsetMaps.get(textNode)
         if (!map) return
@@ -1228,7 +1285,7 @@ window.__ModuleLoader__.load({
         const reader = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
         let current2 = reader.nextNode()
         while (current2) {
-          if (textOffsetMaps.has(current2) && !insideMath(current2)) current.push(current2)
+          if (textOffsetMaps.has(current2)) current.push(current2)
           current2 = reader.nextNode()
         }
         for (const textNode of current) paint(textNode, annotation.start, annotation.end, annotation)
@@ -1241,6 +1298,7 @@ window.__ModuleLoader__.load({
           const ms = Number(mathNode.getAttribute('data-ms'))
           const me = Number(mathNode.getAttribute('data-me'))
           if (annotation.start > ms || annotation.end < me) continue
+          if (mathNode.querySelector('mark[data-ann="' + String(annotation.id) + '"]') !== null) continue
           const colors = MARK_COLORS[annotation.status] ?? MARK_COLORS.draft
           mathNode.setAttribute('data-ann', String(annotation.id))
           mathNode.style.background = colors.background
@@ -1292,6 +1350,13 @@ window.__ModuleLoader__.load({
           found = finder.nextNode()
         }
       }
+      window.__DA_MATHMAP = { mathNodes: container.querySelectorAll('[data-ms][data-me]').length, mapped: Array.from(container.querySelectorAll('[data-ms][data-me]')).map((el) => {
+        let count = 0
+        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null)
+        let t = w.nextNode()
+        while (t) { if (textOffsetMaps.has(t)) count += 1; t = w.nextNode() }
+        return count
+      }).slice(0, 5) }
       container.onclick = (event) => {
         const mark = event.target?.closest?.('mark[data-ann]')
         if (!mark) {
@@ -1350,6 +1415,7 @@ window.__ModuleLoader__.load({
     const textOffsetMaps = new WeakMap()
 
     /** Source offset for a DOM point inside an offset-carrying element. */
+    window.__DA_OFFSET_AT = (node, offset) => offsetAt(node, offset)
     function offsetAt(node, offset) {
       if (node && node.nodeType === 3) {
         const map = textOffsetMaps.get(node)
@@ -2541,8 +2607,6 @@ window.__ModuleLoader__.load({
         if (startMath === null && endMath === null && (start === null || end === null)) return
         let from = start === null && startMath ? Number(startMath.getAttribute('data-ms')) : start
         let to = end === null && endMath ? Number(endMath.getAttribute('data-me')) : end
-        if (startMath && Number(startMath.getAttribute('data-ms')) < from) from = Number(startMath.getAttribute('data-ms'))
-        if (endMath && Number(endMath.getAttribute('data-me')) > to) to = Number(endMath.getAttribute('data-me'))
         if (from === null || to === null) return
         // A drifted mapping must never produce a wrong range: when the computed
         // length disagrees with the selected text, locate the quote in the source.
@@ -2582,6 +2646,19 @@ window.__ModuleLoader__.load({
           y,
         })
       }, [source])
+
+      useEffect(() => {
+        const dismiss = (event) => {
+          const target = event.target
+          if (!(target instanceof Element)) return
+          if (target.closest('[data-annotation-popover]')) return
+          if (target.closest('mark[data-ann]')) return
+          if (target.closest('textarea')) return
+          setPopover((current) => (current === null ? current : null))
+        }
+        document.addEventListener('mousedown', dismiss, true)
+        return () => document.removeEventListener('mousedown', dismiss, true)
+      }, [])
 
       useEffect(() => {
         const handler = () => setTimeout(onSelect, 0)
@@ -2713,6 +2790,7 @@ window.__ModuleLoader__.load({
       const popoverNode = popover
         ? h('div', {
           key: 'popover',
+          'data-annotation-popover': '1',
           style: {
             position: 'fixed', left: popover.x, top: popover.y, zIndex: 60,
             display: 'flex', gap: 6, padding: '4px 6px', borderRadius: 8,

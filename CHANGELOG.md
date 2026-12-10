@@ -1,3 +1,9 @@
+## 0.2.12 (2026-12-11)
+
+- **公式里选中的片段现在按片段高亮**：KaTeX 内部文本按 LaTeX 可见字符表建立偏移，选中等号/字母只覆盖对应的一小段，不再整条公式一起包。
+- **编辑批注期间的草稿高亮恢复**：面板打开时按草稿范围画高亮（含公式内部），保存后转为正式高亮。
+- **点稿面任意空白处收起浮条**：全局 mousedown 判定点在浮条 / 高亮 / 输入框之外就收起「引用 / 批注」。
+- 真实鼠标验证：标题选区 → 浮条出现；点空白 → `[data-annotation-popover]` 消失、浮条按钮为 0；公式内部选择保存后范围为公式内一小段（`source.slice(start,end) === quote` 为真）。
 ## 0.2.11 (2026-12-11)
 
 - **公式区可以选中并加批注**：在 KaTeX 公式里拖选时，选区边界吸附到该公式的源码范围（`$...$`/`$$...$$` 原文），保存后批注覆盖整条公式，公式本身会加上批注底色。
@@ -130,6 +136,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 
