@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
       insertOn: '插入批注',
       insertOff: '本次不带',
       insertHintOn: '批注随下一条消息发出',
-      insertHintOff: '批注暂存为草稿，点「插入批注」再发送',
+      insertHintOff: '本次不带：批注保留为草稿',
       showList: '展开列表',
       hideList: '收起列表',
       applyChosen: '应用勾选',
@@ -2495,7 +2495,9 @@ window.__ModuleLoader__.load({
         previousPhase.current = phase
         previousDraft.current = draft
         if (!nowSending || wasSending) return
-        if (pending.length === 0) return
+        // Unchecked means "not with this message": those stay drafts instead of
+        // being marked sent.
+        if (!insertOn || pending.length === 0) return
         void (async () => {
           for (const row of pending) {
             if (store.settings.clearOnSend) await post('/doc-annotation/delete', { path: row.path, ids: [row.annotation.id] })
@@ -2592,21 +2594,14 @@ window.__ModuleLoader__.load({
         ? h('button', {
           key: 'list',
           type: 'button',
-          style: buttonStyle,
+          title: expanded ? T.hideList : `${T.showList} (${pending.length})`,
+          style: Object.assign({ padding: '0 6px', lineHeight: '16px' }, buttonStyle),
           onClick: () => {
             const next = !expanded
             setExpanded(next)
             if (next) setChosen(new Set(pending.map(row => row.annotation.id)))
           },
-        }, expanded ? T.hideList : `${T.showList} (${pending.length})`)
-        : null,
-      showPending
-        ? h('button', {
-          key: 'skip',
-          type: 'button',
-          style: buttonStyle,
-          onClick: () => { setInsertOn(false); removeRows(pending); setHidden(true) },
-        }, T.skip)
+        }, expanded ? '▾' : '▸')
         : null,
       iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()),
       showPending && expanded
