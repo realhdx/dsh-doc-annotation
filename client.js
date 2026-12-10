@@ -946,6 +946,14 @@ window.__ModuleLoader__.load({
         'switch-file': [h('path', { key: 'a', d: 'M4 2.5h5l3 3v8h-8z' }), h('path', { key: 'b', d: 'M9 2.5v3h3' })],
         annotations: [h('path', { key: 'a', d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' })],
         comment: [h('path', { key: 'a', d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' }), h('path', { key: 'b', d: 'M5 6h6M5 8h4' })],
+        // A sheet being written on: the mark lives on the page, not in a bubble.
+        'annotate-doc': [
+          h('path', { key: 'a', d: 'M2.6 2.2h6.1L11.2 4.7v1.9' }),
+          h('path', { key: 'b', d: 'M8.7 2.2v2.5h2.5' }),
+          h('path', { key: 'c', d: 'M2.6 2.2v11.6h5.1' }),
+          h('path', { key: 'd', d: 'M4.6 6.2h3.6M4.6 8.4h3.6M4.6 10.6h2' }),
+          h('path', { key: 'e', d: 'M8.9 12.9l3.9-3.9 1.1 1.1-3.9 3.9-1.5.3z' }),
+        ],
       }
       return h('button', {
         key: name,
@@ -1158,13 +1166,7 @@ window.__ModuleLoader__.load({
         receipt !== ''
           ? h('span', { key: 'receipt', style: { flex: 1, opacity: 0.7 } }, receipt)
           : h('span', { key: 'spacer', style: { flex: 1 } }),
-        h('button', {
-          key: 'open',
-          type: 'button',
-          style: Object.assign({}, buttonStyle, { fontSize: 11, padding: '2px 8px' }),
-          title: '打开批注视图',
-          onClick: () => props.onOpenAnnotated?.(),
-        }, T.annotatedView))
+        iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()))
       }
       return h('div', {
         style: Object.assign({
@@ -1441,6 +1443,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
 
 
