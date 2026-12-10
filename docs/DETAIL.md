@@ -476,4 +476,10 @@ UI 侧另经截图确认：md 公式（行内/块级/跨公式选中出浮条）
 
 验证：UI 里新建一条批注 → 输入框只出现 **1 个** 蓝色引用块（截图核对），dock 一行显示 `☑ 插入批注 批注随下一条消息发出 > 📝`。
 
+### 界面语言（0.2.1）
 
+- 文案表：`client.js` 顶部的 `ZH` / `EN`，取值统一走 `L(zh, en)`；容器文案走 `T.<key>`（每次渲染现算语言）。
+- 判定：`prefersChinese()` = `<html lang>` 以 `zh` 开头 → 中文；否则看 `navigator.languages[0]` 首选语言 → 中文；其余英文。
+- 实时切换：`MutationObserver` 监听 `<html lang>`，变化时 `emit('*')` 触发重绘。
+- 宿主持有的侧栏 tab 标题在打开时缓存，**叉掉重开**才更新（这是实测结论，不是推测）。
+- 自检：`tools/i18n-check.mjs`（禁止绕过 `L` 的中文文案）、`tools/language-check.mjs`（判定用例）。

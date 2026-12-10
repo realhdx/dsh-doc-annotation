@@ -1,4 +1,14 @@
-## 0.2.0 (in progress)
+## 0.2.1 (2026-12-11)
+
+- 界面文案中英双语：仅当 DSH 或系统首选语言是中文时用中文，其余一律英文；文案在每次渲染时解析，切换语言无需重启（已打开的侧栏标签页标题由宿主持有，叉掉重开即可更新）。
+- 新增 `tools/i18n-check.mjs`（防止新文案绕过 `L()`）与 `tools/language-check.mjs`（语言判定用例）。
+- 插件页（`locale/zh.json`、`locale/en.json`）描述更新到支持的格式范围。
+- 修复一条批注出现两个引用：dock 与保存路径都会插入，现在只由保存插入一次，服务端对相同草稿返回已有记录。
+- 修复「批注不进会话 / dock 整行消失」：一个会抛错的诊断 effect 让整个 dock 挂载失败。
+- 新增自重启工具 `tools/restart-and-wake.ps1` + `restart-worker.ps1` 与 `docs/RESTART-TOOL.md`，安装目录自动探测。
+
+## 0.2.0 (2026-12-11)
+
 
 - 修复一条批注出现两个引用：dock 与保存路径都会插入；现在只由保存插入一次，服务端对相同草稿返回已有记录。
 - 修复“批注不进会话 / dock 整行消失”：一个会抛错的诊断 effect 让整个 dock 挂载失败；同时插入逻辑改为“每条新批注各插一次”（原先只处理第一批）。
@@ -67,29 +77,4 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
