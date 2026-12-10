@@ -1,3 +1,8 @@
+## 0.2.7 (2026-12-11)
+
+- 公式渲染**回到 0.2.0 的实现**：撤销本轮新增的 KaTeX 层（含 1.4 MB 字体资源）、`$$` 独立块解析、内联 HTML 白名单与“像散文就跳过”的启发式；批注视图继续用历史版本就在用的 LaTeX→MathML 子集渲染器。
+- Markdown 仍由原生预览渲染（公式、图片、内联 HTML 与原生一致），插件只声明 `pdf/doc/docx/odt/rtf/pptx/xlsx/png/jpg/jpeg/gif/webp/bmp`。
+- 插件对稿件只读，从不写回；批注保存在独立存储。
 ## 0.2.6 (2026-12-11)
 
 - **Markdown 交回原生预览渲染**：插件不再声明接管 `md/markdown/txt/log/csv/tsv`，公式、图片、内联 HTML 与内置预览完全一致；批注视图仍可从文件头的按钮一键进入。
@@ -101,6 +106,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 
