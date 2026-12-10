@@ -2563,26 +2563,18 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { if (pending.length > 0) setHidden(false) }, [pending.length])
 
-      if (pending.length === 0 || hidden) {
-        // No pending annotation: keep a permanent entry to the annotated view,
-        // plus the receipt of the last delivery when there is one. No document
-        // toolbar seat is dispatched for extensions in this build, so this is
-        // the entry a fresh install can actually find.
-        const delivery = store.lastDelivery
-        const receipt = delivery && typeof delivery.at === 'string'
-          ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
-          : ''
-        return h('div', {
-          style: Object.assign({
-            display: 'flex', alignItems: 'center', gap: 10, padding: '4px 10px', margin: '0 0 4px',
-            fontSize: 11, borderRadius: 6, color: C.text,
-          }, rootStyle()),
-        },
-        receipt !== ''
-          ? h('span', { key: 'receipt', style: { flex: 1, opacity: 0.7 } }, receipt)
-          : h('span', { key: 'spacer', style: { flex: 1 } }),
+      // The entry row shows whenever nothing is pending. "hidden" only hides the
+      // switch row, never the entry: a dismissed notice must not remove the way
+      // back into the annotated view.
+      if (pending.length === 0) {
+        return h('div', { style: Object.assign({
+          display: 'flex', alignItems: 'center', gap: 10, padding: '4px 10px', margin: '0 0 4px',
+          fontSize: 11, borderRadius: 6, color: C.text,
+        }, rootStyle()) },
+        h('span', { key: 'spacer', style: { flex: 1 } }),
         iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()))
       }
+      if (hidden) return null
       return h('div', {
         style: Object.assign({
           display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', margin: '0 0 6px',
