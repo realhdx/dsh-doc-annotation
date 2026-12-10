@@ -1,3 +1,10 @@
+## 0.2.13 (2026-12-11)
+
+- **文字 + 行内公式混排现在可以精确批注**：可见字符表改用批注解析器自己的 segment 偏移（每段文字带精确源码位置），公式范围整段剔除，不再靠字符猜测；公式后的正文也不会漂移。实测「下文考察 $\Phi$ 的两种形式」保存为 17 字符、`source.slice === quote`。
+- **拖选结束不再被当成点击**：在已有高亮的公式上拖选时，不再因为 mouseup 触发 mark 的点击而打开面板/重建 DOM 导致选区消失。
+- **写批注期间有草稿高亮**：面板打开时草稿范围画高亮（含公式内部），保存后转为正式高亮。
+- **点空白收起浮条并清选区**：未保存的选中高亮随之消失。
+- **公式内部片段映射**：KaTeX 文本按 LaTeX 可见字符对齐，公式里选中的子表达式得到局部范围。
 ## 0.2.12 (2026-12-11)
 
 - **公式里选中的片段现在按片段高亮**：KaTeX 内部文本按 LaTeX 可见字符表建立偏移，选中等号/字母只覆盖对应的一小段，不再整条公式一起包。
@@ -136,6 +143,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

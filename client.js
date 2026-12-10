@@ -852,6 +852,11 @@ window.__ModuleLoader__.load({
         } catch { return '' }
       }
       let out = ''
+      const map = []
+      const pushOut = (chunk, sourceOffset) => {
+        out += chunk
+        for (let k = 0; k < chunk.length; k += 1) map.push(sourceOffset)
+      }
       let i = 0
       let fence = false
       const length = source.length
@@ -859,11 +864,11 @@ window.__ModuleLoader__.load({
         const atLineStart = i === 0 || source[i - 1] === '\n'
         if (atLineStart && source.startsWith('```', i)) {
           fence = !fence
-          out += '```'
+          pushOut('```', i)
           i += 3
           continue
         }
-        if (fence) { out += source[i]; i += 1; continue }
+        if (fence) { pushOut(source[i], i); i += 1; continue }
         const lineEndRaw = source.indexOf('\n', i)
         const lineEnd = lineEndRaw < 0 ? length : lineEndRaw
         const line = source.slice(i, lineEnd)
@@ -876,7 +881,7 @@ window.__ModuleLoader__.load({
               const html = rendered(body, true)
               if (html !== '') {
                 formulas.push({ html, display: true, start, end: lineEnd })
-                out += mathPlaceholder(formulas.length - 1)
+                pushOut(mathPlaceholder(formulas.length - 1), start)
                 i = lineEnd
                 continue
               }
@@ -901,7 +906,7 @@ window.__ModuleLoader__.load({
                     return eol < 0 ? length : eol
                   })()
                   formulas.push({ html, display: true, start, end: closingEnd })
-                  out += mathPlaceholder(formulas.length - 1)
+                  pushOut(mathPlaceholder(formulas.length - 1), start)
                   i = closingEnd
                   continue
                 }
@@ -917,17 +922,17 @@ window.__ModuleLoader__.load({
               const html = rendered(body, false)
               if (html !== '') {
                 formulas.push({ html, display: false, start: i, end: close + 1 })
-                out += mathPlaceholder(formulas.length - 1)
+                pushOut(mathPlaceholder(formulas.length - 1), i)
                 i = close + 1
                 continue
               }
             }
           }
         }
-        out += source[i]
+        pushOut(source[i], i)
         i += 1
       }
-      return { text: out, formulas }
+      return { text: out, formulas, map }
     }
 
     const MARKDOWN_CSS = [
@@ -983,23 +988,37 @@ window.__ModuleLoader__.load({
       }
       // Every block remembers the source range it came from; the offset mapper
       // then scans only that slice, so one block can never shift another.
+      const extracted = extractFormulas(source, katex)      // Line starts of the text markdown-it actually parses, translated back to
+      // source offsets through the extraction map.
+      const parsed = extracted.text
       const lineStarts = [0]
-      for (let index = 0; index < source.length; index += 1) {
-        if (source[index] === '\n') lineStarts.push(index + 1)
+      for (let index = 0; index < parsed.length; index += 1) {
+        if (parsed[index] === '\n') lineStarts.push(index + 1)
+      }
+      const sourceOffsetOf = (parsedIndex) => {
+        if (parsedIndex >= parsed.length) return source.length
+        const mapped = extracted.map[parsedIndex]
+        return typeof mapped === 'number' ? mapped : source.length
       }
       const renderToken = md.renderer.renderToken.bind(md.renderer)
       md.renderer.renderToken = (tokens, index, options) => {
         const token = tokens[index]
         if (token.map && token.nesting !== -1) {
-          const start = lineStarts[token.map[0]] ?? 0
-          const end = token.map[1] < lineStarts.length ? lineStarts[token.map[1]] : source.length
+          const start = sourceOffsetOf(lineStarts[token.map[0]] ?? 0)
+          const endIndex = token.map[1] < lineStarts.length ? lineStarts[token.map[1]] : parsed.length
+          let end = sourceOffsetOf(endIndex)
+          if (end <= start) {
+            // A block that ends where the next begins (a formula placeholder,
+            // for example) must still carry a non-empty range.
+            end = source.length
+          }
           token.attrSet('data-s', String(start))
           token.attrSet('data-e', String(end))
         }
         return renderToken(tokens, index, options)
       }
 
-      const extracted = extractFormulas(source, katex)
+
       let html = md.render(extracted.text)
       for (let index = 0; index < extracted.formulas.length; index += 1) {
         const formula = extracted.formulas[index]
@@ -1160,57 +1179,86 @@ window.__ModuleLoader__.load({
         return null
       }
       const visibleByBlock = new Map()
+      // Visible characters of a block with their exact source offsets: taken
+      // from the annotation parser's own segments (which carry offsets), with
+      // the formula ranges removed. Nothing is guessed by character matching.
+      const flattenSegments = (list, out) => {
+        for (const segment of list) {
+          if (segment.kind === 'strong' || segment.kind === 'em') { flattenSegments(segment.children ?? [], out); continue }
+          if (segment.kind === 'run' || segment.kind === 'code' || segment.kind === 'link') {
+            const chars = Array.from(segment.text ?? '')
+            for (let index = 0; index < chars.length; index += 1) out.push({ char: chars[index], offset: segment.start + index })
+          }
+        }
+        return out
+      }
       const visibleFor = (block) => {
         if (visibleByBlock.has(block)) return visibleByBlock.get(block)
         const start = Number(block.getAttribute('data-s'))
         const end = Number(block.getAttribute('data-e'))
         const slice = source.slice(start, end)
-        const visible = visibleSource(slice).map((entry) => ({ char: entry.char, offset: entry.offset + start }))
+        const mathRanges = Array.from(block.querySelectorAll('[data-ms][data-me]')).map((node) => ({
+          from: Number(node.getAttribute('data-ms')),
+          to: Number(node.getAttribute('data-me')),
+        }))
+        const raw = flattenSegments(segments(slice, start), [])
+        const visible = raw
+          .filter((entry) => !mathRanges.some((range) => entry.offset >= range.from && entry.offset < range.to))
+          .map((entry) => (entry.char === '\n' || entry.char === '\r' || entry.char === '\t' ? { char: ' ', offset: entry.offset } : entry))
         visibleByBlock.set(block, visible)
         return visible
       }
-      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
-      const textNodes = []
-      let node = walker.nextNode()
-      while (node) {
-        if (!insideMath(node)) textNodes.push(node)
-        node = walker.nextNode()
-      }
-      const pointers = new Map()
-      for (const textNode of textNodes) {
-        const chars = Array.from(textNode.nodeValue ?? '')
-        if (chars.length === 0) continue
-        const block = blockOf(textNode)
-        if (block === null) continue
+      // Map every text run in DOM order, advancing past each formula's source
+      // range so the prose after a formula keeps its true offsets.
+      const blocks = Array.from(container.querySelectorAll('[data-s][data-e]'))
+        .filter((element) => element.parentElement !== null && element.parentElement.closest('[data-s][data-e]') === null)
+      for (const block of blocks) {
         const visible = visibleFor(block)
-        let pointer = pointers.get(block) ?? 0
-        const offsets = []
-        for (const char of chars) {
-          const from = pointer
-          let guard = 0
-          while (pointer < visible.length && visible[pointer].char !== char && guard < 24) { pointer += 1; guard += 1 }
-          if (pointer < visible.length && visible[pointer].char === char) {
-            offsets.push(visible[pointer].offset)
-            pointer += 1
-          } else {
-            // A stray character (an unmatched marker, for example) must not
-            // drag the rest of the block to the end: keep the pointer and give
-            // this character the current offset.
-            pointer = from
-            offsets.push(visible[from] !== undefined ? visible[from].offset : Number(block.getAttribute('data-e')))
+        let pointer = 0
+        const advanceTo = (offset) => {
+          while (pointer < visible.length && visible[pointer].offset < offset) pointer += 1
+        }
+        const mapText = (textNode) => {
+          const chars = Array.from(textNode.nodeValue ?? '')
+          if (chars.length === 0) return
+          const offsets = []
+          for (const char of chars) {
+            const from = pointer
+            let guard = 0
+            while (pointer < visible.length && visible[pointer].char !== char && guard < 24) { pointer += 1; guard += 1 }
+            if (pointer < visible.length && visible[pointer].char === char) {
+              offsets.push(visible[pointer].offset)
+              pointer += 1
+            } else {
+              pointer = from
+              offsets.push(visible[from] !== undefined ? visible[from].offset : Number(block.getAttribute('data-e')))
+            }
+          }
+          textOffsetMaps.set(textNode, offsets)
+        }
+        const walk = (element) => {
+          for (const child of Array.from(element.childNodes)) {
+            if (child.nodeType === 1) {
+              if (child.hasAttribute && child.hasAttribute('data-ms')) {
+                advanceTo(Number(child.getAttribute('data-me')))
+                continue
+              }
+              if (child.classList && child.classList.contains('katex')) continue
+              walk(child)
+            } else if (child.nodeType === 3) {
+              mapText(child)
+            }
           }
         }
-        pointers.set(block, pointer)
-        textOffsetMaps.set(textNode, offsets)
+        walk(block)
       }
-      // Formula interiors: map the KaTeX text against the formula's own source
-      // slice, so a selection inside a formula gets precise offsets instead of
-      // always covering the whole expression.
+      // Formula interiors: map KaTeX text against the formula's own source so a
+      // selection inside a formula gets a partial range instead of the whole.
       for (const mathNode of Array.from(container.querySelectorAll('[data-ms][data-me]'))) {
         const ms = Number(mathNode.getAttribute('data-ms'))
         const me = Number(mathNode.getAttribute('data-me'))
         if (!Number.isFinite(ms) || !Number.isFinite(me) || me <= ms) continue
-        const visible = latexVisible(source.slice(ms, me), ms)
+        const visibleMath = latexVisible(source.slice(ms, me), ms)
         let pointer = 0
         const mathWalker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, null)
         let mathText = mathWalker.nextNode()
@@ -1221,13 +1269,13 @@ window.__ModuleLoader__.load({
             for (const char of chars) {
               const from = pointer
               let guard = 0
-              while (pointer < visible.length && visible[pointer].char !== char && guard < 24) { pointer += 1; guard += 1 }
-              if (pointer < visible.length && visible[pointer].char === char) {
-                offsets.push(visible[pointer].offset)
+              while (pointer < visibleMath.length && visibleMath[pointer].char !== char && guard < 24) { pointer += 1; guard += 1 }
+              if (pointer < visibleMath.length && visibleMath[pointer].char === char) {
+                offsets.push(visibleMath[pointer].offset)
                 pointer += 1
               } else {
                 pointer = from
-                offsets.push(visible[from] !== undefined ? visible[from].offset : me)
+                offsets.push(visibleMath[from] !== undefined ? visibleMath[from].offset : me)
               }
             }
             textOffsetMaps.set(mathText, offsets)
@@ -1279,6 +1327,30 @@ window.__ModuleLoader__.load({
         }
         parent.replaceChild(fragment, textNode)
       }
+      // Trust the saved quote over a mapping that disagrees with it: old
+      // annotations were written by earlier builds and their offsets may drift.
+      const resolved = annotations.map((annotation) => {
+        const quote = String(annotation.quote ?? '')
+        if (quote === '') return annotation
+        if (Number.isInteger(annotation.start) && Number.isInteger(annotation.end) && source.slice(annotation.start, annotation.end) === quote) return annotation
+        let found = source.indexOf(quote)
+        if (found < 0) found = source.indexOf(quote.trim())
+        if (found < 0) return annotation
+        if (Number.isInteger(annotation.start)) {
+          let best = found
+          let cursor = found
+          for (let guard = 0; guard < 200; guard += 1) {
+            const next = source.indexOf(quote, cursor + 1)
+            if (next < 0) break
+            if (Math.abs(next - annotation.start) < Math.abs(best - annotation.start)) best = next
+            cursor = next
+            if (next > annotation.start + 4000) break
+          }
+          found = best
+        }
+        return { ...annotation, start: found, end: found + quote.length }
+      })
+
       for (const annotation of annotations) {
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
         const current = []
@@ -1292,7 +1364,7 @@ window.__ModuleLoader__.load({
       }
       const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
       // A whole formula can be annotated too: paint the KaTeX element itself.
-      for (const annotation of annotations) {
+      for (const annotation of resolved) {
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
         for (const mathNode of Array.from(container.querySelectorAll('[data-ms][data-me]'))) {
           const ms = Number(mathNode.getAttribute('data-ms'))
@@ -1333,7 +1405,7 @@ window.__ModuleLoader__.load({
 
       // If the mapped offsets did not touch any run, trust the annotation's own
       // quote and wrap it where the rendered text actually shows it.
-      for (const annotation of annotations) {
+      for (const annotation of resolved) {
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
         if (container.querySelector('mark[data-ann="' + String(annotation.id) + '"]') !== null) continue
         const quote = String(annotation.quote ?? '').trim()
@@ -1358,6 +1430,9 @@ window.__ModuleLoader__.load({
         return count
       }).slice(0, 5) }
       container.onclick = (event) => {
+        // A drag that ends on a highlight must select text, not open the panel.
+        const selectionText = String(window.getSelection?.()?.toString() ?? '').trim()
+        if (selectionText !== '') return
         const mark = event.target?.closest?.('mark[data-ann]')
         if (!mark) {
           if (typeof onDismiss === 'function') onDismiss()
@@ -2655,6 +2730,7 @@ window.__ModuleLoader__.load({
           if (target.closest('mark[data-ann]')) return
           if (target.closest('textarea')) return
           setPopover((current) => (current === null ? current : null))
+          try { window.getSelection()?.removeAllRanges() } catch { /* no selection */ }
         }
         document.addEventListener('mousedown', dismiss, true)
         return () => document.removeEventListener('mousedown', dismiss, true)
