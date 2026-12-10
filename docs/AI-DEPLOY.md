@@ -1,6 +1,6 @@
 # AI deploy guide
 
-Machine-oriented steps for an agent asked to install `dsh-doc-annotation` into a DSH profile. Follow them in order, verify after each stage, and report the evidence (commands and their output), not just "done".
+Machine-oriented steps for an agent asked to install `dsh-doc-annotation` into a DeepSeek Harness (DSH) profile. Follow them in order, verify after each stage, and report the evidence (commands and their output), not just "done".
 
 ## 0. Preconditions you must check
 
@@ -96,3 +96,4 @@ State explicitly: ZIP hash matched (value), profile path, plugin path, junction 
 ## Uninstall
 
 Remove the dependency and the bundle id, delete the junction (not its target), restart DSH, and optionally delete `<profile>\storage\doc-annotation`.
+

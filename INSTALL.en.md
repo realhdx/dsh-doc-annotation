@@ -2,7 +2,7 @@
 
 [简体中文](INSTALL.md) · **English**
 
-Two paths, pick one. **Either way, restart DSH afterwards.**
+Two paths, pick one. **Either way, restart DeepSeek Harness (DSH) afterwards.**
 
 ---
 
@@ -89,4 +89,5 @@ It follows [docs/AI-DEPLOY.md](docs/AI-DEPLOY.md): verify the ZIP hash, unpack, 
 | `GET /doc-annotation/all` returns 404 | host module not loaded | reinstall the bundle, restart |
 | Annotations listed but no highlight | the file changed (anchors moved) or you are in the built-in preview | open the annotated view; re-annotate edited text |
 | Code changes have no effect | client code loads at start-up only | restart DSH |
+
 

@@ -6,7 +6,7 @@ An agent can turn out ten drafts a night, so getting words on the page is no lon
 
 The problem is not new, and paper worked out the answer long ago; it is written in the margin. The note sits beside the sentence that needs it, the position itself carries the context, and who said what where is obvious without a separate conversation.
 
-dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DSH right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
+dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
 It is a DSH plugin bundle (a host module and a client module), version `0.1.0`.
 
@@ -87,6 +87,7 @@ tools/backfill-archived-at.mjs one-off migration for old archived records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 

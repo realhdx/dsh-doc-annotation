@@ -1,4 +1,4 @@
-# dsh-doc-annotation：DSH 里的文档批注
+# dsh-doc-annotation：DeepSeek Harness 里的文档批注
 
 **简体中文** · [English](README.en.md)　｜　[功能概览](#功能概览) · [安装](#安装) · [配置](#配置) · [限制](#已知限制)
 
@@ -6,7 +6,7 @@ AI 一晚能改十稿，出稿早不是问题，难的是精修：哪句不对�
 
 可这个问题并不新，纸稿时代早有答案，答案就写在页边上：意见直接落在出问题的那一句旁边，位置本身就是上下文，谁在哪儿说什么一目了然，不必另开一段对话去解释。
 
-dsh-doc-annotation 把这块页边搬回屏幕：在 DSH 右侧栏打开 Markdown，选中哪句就在哪句上批注；批注随你下一条消息交给 agent，它回复、你复核，处理完归档，需要时召回。**意见留在原文旁边，而不是散在聊天记录里。**
+dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（下称 DSH）右侧栏打开 Markdown，选中哪句就在哪句上批注；批注随你的下一条消息交给 agent，它回复、你复核，处理完归档，需要时召回。**意见留在原文旁边，而不是散在聊天记录里。**
 
 它是一款 DSH 插件包（host 与 client 两个模块），当前版本 `0.1.0`。
 
@@ -88,6 +88,7 @@ tools/backfill-archived-at.mjs 旧归档记录的一次性时间戳补全
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
 
 
 
