@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-An agent can turn out ten drafts a night, so the drafting is settled; the fine pass is not. Which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent writes, the agent revises, and I spend the day translating the request, gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". The tool improved; my work got smaller: am I using the tool, or is it using me?
+An agent can turn out ten drafts a night, so the drafting is settled; the fine pass is not. Which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent writes, the agent revises, and I spend the day translating the request, gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". The tool improved, yet my work grew more fiddly and less efficient: am I using the tool, or is it using me?
 
 The problem is not new: paper had already **written the answer in the margin**. The note sits beside the sentence that needs it, the position itself carries the context, and who said what where is obvious without a separate conversation.
 
@@ -87,6 +87,7 @@ tools/backfill-archived-at.mjs one-off migration for old archived records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
