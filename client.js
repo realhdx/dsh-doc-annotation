@@ -36,6 +36,9 @@ window.__ModuleLoader__.load({
       insertOff: '本次不带',
       insertHintOn: '批注随下一条消息发出',
       insertHintOff: '批注暂存为草稿，点「插入批注」再发送',
+      showList: '展开列表',
+      hideList: '收起列表',
+      applyChosen: '应用勾选',
       resolve: '解决',
       unresolve: '取消解决',
       archive: '归档',
@@ -2179,7 +2182,19 @@ window.__ModuleLoader__.load({
               // Archived annotations stay out of the body, except the one being
               // jumped to: it must exist to be scrolled to and flashed.
               if (isTable) return renderDelimited(source, extension === 'tsv' ? '\t' : ',')
-              return renderDocument(source, annotations.filter(annotation => annotation.status !== 'archived' || annotation.id === props.focusId), openPanel)
+              // While a comment is being written the DOM selection is gone, so
+              // draw the pending range ourselves: the highlight must not vanish.
+              const composing = panel && panel.mode === 'compose'
+                && Number.isInteger(panel.start) && Number.isInteger(panel.end)
+                && panel.end > panel.start
+                && source.slice(panel.start, panel.end).trim() !== ''
+                ? [{ id: '__draft__', start: panel.start, end: panel.end, status: 'draft', line: 0, note: '', quote: '' }]
+                : []
+              const visible = annotations.filter(annotation => annotation.status !== 'archived' || annotation.id === props.focusId)
+              return renderDocument(source, visible.concat(composing), (annotation, event) => {
+              if (annotation && annotation.id === '__draft__') return
+              openPanel(annotation, event)
+              })
             } catch (error) {
               return h('div', { key: 'render-error', style: { fontSize: 12, opacity: 0.75 } },
                 `解析失败：${String(error?.message ?? error)}`)
@@ -2438,6 +2453,16 @@ window.__ModuleLoader__.load({
       return actionsBySession.get(sessionId)
     }
 
+    /** One-line description of a parked annotation for the dock list. */
+    function summariseRow(row) {
+      const where = row.annotation.kind === 'region'
+        ? `第 ${row.annotation.page ?? 1} 页`
+        : `第 ${row.annotation.line ?? 0} 行`
+      const text = String(row.annotation.quote ?? row.annotation.note ?? '').replace(/\s+/g, ' ').slice(0, 36)
+      const name = String(row.path ?? '').split(/[\\/]/).pop()
+      return `${name} · ${where} · ${text || '(无摘录)'}`
+    }
+
     function Dock(props) {
       const { inputActions, useInput } = props
       const sessionId = props.sessionId ?? props.session?.id ?? ''
@@ -2457,6 +2482,8 @@ window.__ModuleLoader__.load({
       const [hidden, setHidden] = useState(false)
       // Switch state: on inserts the blocks, off parks them as drafts.
       const [insertOn, setInsertOn] = useState(true)
+      const [expanded, setExpanded] = useState(false)
+      const [chosen, setChosen] = useState(new Set())
       const [sendError, setSendError] = useState('')
       const pending = allAnnotations().filter(row => row.annotation.status === 'draft')
       const previousPhase = useRef(phase)
@@ -2492,14 +2519,55 @@ window.__ModuleLoader__.load({
       // One row, always rendered. The pending extras are chosen by a boolean
       // instead of an early return: an early return is what made the whole dock
       // disappear whenever annotations were queued.
+      // Single row, always rendered. One switch decides whether the blocks ride
+      // the next message; the list picks which ones; nothing is duplicated.
       const showPending = pending.length > 0 && !hidden
       const delivery = store.lastDelivery
       const receipt = delivery && typeof delivery.at === 'string'
         ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
         : '批注视图'
+      const insertRows = (rows) => {
+        const actionsApi = inputActions ?? inputActionsFor(sessionId)
+        if (!actionsApi) return
+        for (const row of rows) actionsApi.insertQuote(commentBlock(row.annotation))
+      }
+      const removeRows = (rows) => {
+        const actionsApi = inputActions ?? inputActionsFor(sessionId)
+        if (!actionsApi || typeof actionsApi.setDraft !== 'function') return
+        let nextDraft = draft
+        for (const row of rows) nextDraft = nextDraft.split(commentBlock(row.annotation)).join('')
+        actionsApi.setDraft(nextDraft)
+      }
+      const chosenRows = () => pending.filter(row => chosen.has(row.annotation.id))
+      const flipSwitch = () => {
+        const next = !insertOn
+        setInsertOn(next)
+        if (next) insertRows(chosenRows())
+        else removeRows(pending)
+      }
+      const listRows = pending.map((row) => h('label', {
+        key: row.annotation.id,
+        style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '1px 0' },
+      },
+      h('input', {
+        type: 'checkbox',
+        checked: chosen.has(row.annotation.id),
+        onChange: () => {
+          setChosen((current) => {
+            const next = new Set(current)
+            if (next.has(row.annotation.id)) next.delete(row.annotation.id)
+            else next.add(row.annotation.id)
+            return next
+          })
+        },
+        style: { width: 12, height: 12, cursor: 'pointer' },
+      }),
+      h('span', {
+        style: { opacity: 0.85, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      }, summariseRow(row))))
       return h('div', {
         style: Object.assign({
-          display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', margin: '0 0 6px',
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '6px 10px', margin: '0 0 6px',
           fontSize: 12, borderRadius: 8, color: C.text,
           border: '1px solid ' + C.borderSoft,
           background: C.card,
@@ -2510,7 +2578,7 @@ window.__ModuleLoader__.load({
           h('input', {
             type: 'checkbox',
             checked: insertOn,
-            onChange: () => setInsertOn(value => !value),
+            onChange: flipSwitch,
             style: { width: 14, height: 14, cursor: 'pointer' },
           }),
           h('span', { style: { fontWeight: insertOn ? 600 : 400, opacity: insertOn ? 1 : 0.65 } },
@@ -2522,28 +2590,38 @@ window.__ModuleLoader__.load({
         : h('span', { key: 'spacer', style: { flex: 1 } }),
       showPending
         ? h('button', {
-          key: 'insert',
+          key: 'list',
           type: 'button',
           style: buttonStyle,
           onClick: () => {
-            const actionsApi = inputActions ?? inputActionsFor(sessionId)
-            if (!actionsApi) { setSendError('没有会话，无法插入批注'); return }
-            setSendError('')
-            for (const row of pending) actionsApi.insertQuote(commentBlock(row.annotation))
-            setInsertOn(true)
-            refresh()
+            const next = !expanded
+            setExpanded(next)
+            if (next) setChosen(new Set(pending.map(row => row.annotation.id)))
           },
-        }, T.insertOn)
+        }, expanded ? T.hideList : `${T.showList} (${pending.length})`)
         : null,
       showPending
         ? h('button', {
           key: 'skip',
           type: 'button',
           style: buttonStyle,
-          onClick: () => { setInsertOn(false); setHidden(true) },
+          onClick: () => { setInsertOn(false); removeRows(pending); setHidden(true) },
         }, T.skip)
         : null,
-      iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()))
+      iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()),
+      showPending && expanded
+        ? h('div', {
+          key: 'list-body',
+          style: { flexBasis: '100%', display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 },
+        },
+        listRows,
+        h('div', { style: { display: 'flex', gap: 6, marginTop: 2 } },
+          h('button', {
+            type: 'button',
+            style: Object.assign({ padding: '1px 6px', fontSize: 11 }, buttonStyle),
+            onClick: () => { setInsertOn(true); insertRows(chosenRows()); removeRows(pending.filter(row => !chosen.has(row.annotation.id))) },
+          }, T.applyChosen)))
+        : null)
     }
 
     // ------------------------------------------------- document tab state
