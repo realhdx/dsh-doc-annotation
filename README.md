@@ -55,7 +55,7 @@ dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）�
 
 `<profile>/storage/doc-annotation/annotations.json`：批注单独存放在这里，工作区保持原样，也不必为它改动版本控制。
 
-## 已知限制
+## 适用边界
 
 - 行内批注覆盖 Markdown 与纯文本；PDF、Word 继续用内置预览。
 - 高亮出现在批注视图里；内置预览保持原样，仍是熟悉的只读预览，两者互不影响。
@@ -81,6 +81,7 @@ tools/backfill-archived-at.mjs 旧记录时间戳补全
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
 
 
 

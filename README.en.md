@@ -55,7 +55,7 @@ Details: [docs/CONFIG.md](docs/CONFIG.md).
 
 `<profile>/storage/doc-annotation/annotations.json`: annotations live on their own here, so the workspace stays untouched and version control needs no change.
 
-## Known limitations
+## Boundaries
 
 - Inline annotations cover Markdown and plain text; PDF and Word continue in the built-in preview.
 - Highlights appear in the annotated view; the built-in preview stays the familiar read-only view, and the two do not interfere.
@@ -81,6 +81,7 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
