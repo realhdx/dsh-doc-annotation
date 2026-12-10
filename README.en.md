@@ -2,9 +2,11 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-In the AI era the bottleneck is no longer output: an agent can produce ten drafts overnight. **The bottleneck is saying exactly where to change something and what to change it to** — describing "that sentence in the third paragraph", pasting the fragment, explaining the context again, confirming back and forth, until the draft is fixed but the reasoning has dissolved into the chat log.
+An agent can turn out ten drafts a night; getting a draft written is no longer the problem. The fine pass is — saying which sentence is wrong and how it should read, precisely enough that the other side can find it and fix it.
 
-Paper solved this long ago: the margin note. The comment sits beside the text, the position itself carries the context, and who said what where is obvious at a glance.
+Which produces an odd division of labour: the agent writes, and I end up as the client for my own paper — pointing at "that sentence in the third paragraph", pasting the fragment again, then checking whether it edited the place I meant. More effort goes into explaining than into revising.
+
+Paper had already solved this: the margin note. The comment sits beside the text, the position itself carries the context, and who said what where is obvious without a separate conversation explaining it.
 
 dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DSH right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 

@@ -8,7 +8,7 @@
  * No build step: this file is plain JavaScript with React.createElement.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-doc-annotation-v2',
+  id: 'dsh-doc-annotation',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -1340,8 +1340,10 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: ANNOTATED_ID,
           kind: 'annotated',
-          title: () => T.annotatedView,
-          guide: [{ id: 'annotated', title: () => T.annotatedView }],
+          // Claim markdown/text addresses so opening such a file lands in the
+          // annotated view: without this the type has no reachable entry point.
+          patterns: ['*.md', '*.markdown', '*.txt'],
+          title: T.annotatedView,
         }), 'doc-annotation: annotated tab type')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
@@ -1360,8 +1362,8 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: TAB_ID,
           kind: 'annotations',
-          title: () => T.tab,
-          guide: [{ id: 'annotations', title: () => T.tab }],
+          title: T.tab,
+          guide: [{ id: 'annotations', title: T.tab }],
         }), 'doc-annotation: annotations tab type')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
@@ -1422,6 +1424,9 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
+
+
 
 
 
