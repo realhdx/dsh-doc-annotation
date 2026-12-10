@@ -32,6 +32,10 @@ window.__ModuleLoader__.load({
       pending: (n) => `${n} 条批注将随下一条消息发出`,
       view: '查看',
       skip: '本次不带',
+      insertOn: '插入批注',
+      insertOff: '本次不带',
+      insertHintOn: '批注随下一条消息发出',
+      insertHintOff: '批注暂存为草稿，点「插入批注」再发送',
       resolve: '解决',
       unresolve: '取消解决',
       archive: '归档',
@@ -2451,6 +2455,8 @@ window.__ModuleLoader__.load({
       useEffect(() => { if (store.status === 'idle') refresh() }, [])
 
       const [hidden, setHidden] = useState(false)
+      // Switch state: on inserts the blocks, off parks them as drafts.
+      const [insertOn, setInsertOn] = useState(true)
       const [sendError, setSendError] = useState('')
       const pending = allAnnotations().filter(row => row.annotation.status === 'draft')
       const previousPhase = useRef(phase)
@@ -2483,26 +2489,14 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { if (pending.length > 0) setHidden(false) }, [pending.length])
 
-      if (pending.length === 0 || hidden) {
-        // No pending annotation: keep a permanent entry to the annotated view,
-        // plus the receipt of the last delivery when there is one. No document
-        // toolbar seat is dispatched for extensions in this build, so this is
-        // the entry a fresh install can actually find.
-        const delivery = store.lastDelivery
-        const receipt = delivery && typeof delivery.at === 'string'
-          ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
-          : ''
-        return h('div', {
-          style: Object.assign({
-            display: 'flex', alignItems: 'center', gap: 10, padding: '4px 10px', margin: '0 0 4px',
-            fontSize: 11, borderRadius: 6, color: C.text,
-          }, rootStyle()),
-        },
-        receipt !== ''
-          ? h('span', { key: 'receipt', style: { flex: 1, opacity: 0.7 } }, receipt)
-          : h('span', { key: 'spacer', style: { flex: 1 } }),
-        iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()))
-      }
+      // One row, always rendered. The pending extras are chosen by a boolean
+      // instead of an early return: an early return is what made the whole dock
+      // disappear whenever annotations were queued.
+      const showPending = pending.length > 0 && !hidden
+      const delivery = store.lastDelivery
+      const receipt = delivery && typeof delivery.at === 'string'
+        ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
+        : '批注视图'
       return h('div', {
         style: Object.assign({
           display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', margin: '0 0 6px',
@@ -2511,24 +2505,45 @@ window.__ModuleLoader__.load({
           background: C.card,
         }, rootStyle()),
       },
-      h('span', { style: { flex: 1 } }, sendError || T.pending(pending.length)),
-      h('button', {
-        type: 'button',
-        style: buttonStyle,
-        onClick: async () => {
-          const actionsApi = inputActions ?? inputActionsFor(sessionId)
-          if (!actionsApi) {
-            setSendError('没有会话，无法插入批注')
-            return
-          }
-          setSendError('')
-          // Insert the blocks as quotes: they ride the message the user sends
-          // next instead of becoming a separate queued message.
-          for (const row of pending) actionsApi.insertQuote(commentBlock(row.annotation))
-          await refresh()
-        },
-      }, '插入批注'),
-      h('button', { type: 'button', style: buttonStyle, onClick: () => setHidden(true) }, T.skip))
+      showPending
+        ? h('label', { key: 'switch', style: { display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' } },
+          h('input', {
+            type: 'checkbox',
+            checked: insertOn,
+            onChange: () => setInsertOn(value => !value),
+            style: { width: 14, height: 14, cursor: 'pointer' },
+          }),
+          h('span', { style: { fontWeight: insertOn ? 600 : 400, opacity: insertOn ? 1 : 0.65 } },
+            insertOn ? T.insertOn : T.insertOff))
+        : h('span', { key: 'entry-label', style: { opacity: 0.7 } }, receipt),
+      showPending
+        ? h('span', { key: 'hint', style: { flex: 1, opacity: 0.7 } },
+          sendError || (insertOn ? T.insertHintOn : T.insertHintOff))
+        : h('span', { key: 'spacer', style: { flex: 1 } }),
+      showPending
+        ? h('button', {
+          key: 'insert',
+          type: 'button',
+          style: buttonStyle,
+          onClick: () => {
+            const actionsApi = inputActions ?? inputActionsFor(sessionId)
+            if (!actionsApi) { setSendError('没有会话，无法插入批注'); return }
+            setSendError('')
+            for (const row of pending) actionsApi.insertQuote(commentBlock(row.annotation))
+            setInsertOn(true)
+            refresh()
+          },
+        }, T.insertOn)
+        : null,
+      showPending
+        ? h('button', {
+          key: 'skip',
+          type: 'button',
+          style: buttonStyle,
+          onClick: () => { setInsertOn(false); setHidden(true) },
+        }, T.skip)
+        : null,
+      iconButton('annotate-doc', T.annotatedView, () => props.onOpenAnnotated?.()))
     }
 
     // ------------------------------------------------- document tab state
