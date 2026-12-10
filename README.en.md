@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-An agent can turn out ten drafts a night, so getting words on the page is no longer the problem, and the fine pass is: which sentence is wrong, and how should it read, put plainly enough for the other side to find it and fix it. The agent does the writing and the revising, yet my day goes into translating the request, pointing at "that sentence in the third paragraph" one more time, which is no way to spend an afternoon.
+An agent can turn out ten drafts a night, so getting words on the page is no longer the problem, and the fine pass is: which sentence is wrong, and how should it read, put plainly enough for the other side to find it and fix it. The agent does the writing and the revising, yet my day goes into translating the request, pointing at "that sentence in the third paragraph" one more time. The tool got better; I am still doing the low-level work. Am I using the tool, or is the tool using me as its labour?
 
 Paper had already solved this: the margin note. The comment sits beside the text, the position itself carries the context, and who said what where is obvious without a separate conversation explaining it.
 
@@ -87,6 +87,7 @@ tools/backfill-archived-at.mjs one-off migration for old archived records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
