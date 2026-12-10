@@ -981,6 +981,24 @@ window.__ModuleLoader__.load({
         const alt = md.utils.escapeHtml(token.content ?? '')
         return '<img src="' + resolved + '" alt="' + alt + '"' + (title ? ' title="' + md.utils.escapeHtml(title) + '"' : '') + '>'
       }
+      // Every block remembers the source range it came from; the offset mapper
+      // then scans only that slice, so one block can never shift another.
+      const lineStarts = [0]
+      for (let index = 0; index < source.length; index += 1) {
+        if (source[index] === '\n') lineStarts.push(index + 1)
+      }
+      const renderToken = md.renderer.renderToken.bind(md.renderer)
+      md.renderer.renderToken = (tokens, index, options) => {
+        const token = tokens[index]
+        if (token.map && token.nesting !== -1) {
+          const start = lineStarts[token.map[0]] ?? 0
+          const end = token.map[1] < lineStarts.length ? lineStarts[token.map[1]] : source.length
+          token.attrSet('data-s', String(start))
+          token.attrSet('data-e', String(end))
+        }
+        return renderToken(tokens, index, options)
+      }
+
       const extracted = extractFormulas(source, katex)
       let html = md.render(extracted.text)
       for (let index = 0; index < extracted.formulas.length; index += 1) {
@@ -1073,7 +1091,16 @@ window.__ModuleLoader__.load({
         }
         if (char === ']' && source[index + 1] === '(') { index = skipTo(')', index + 1); continue }
         if (char === '\\') { index += 2; continue }
-        if ('|#*_~'.includes(char)) { index += 1; continue }
+        if (char === '*' || char === '_' || char === '~') {
+          const eol = source.indexOf('\n', index)
+          const lineEnd = eol < 0 ? length : eol
+          const rest = source.slice(index + 1, lineEnd)
+          if (rest.includes(char)) { index += 1; continue }
+          pushChar(char, index)
+          index += 1
+          continue
+        }
+        if (char === '|') { index += 1; continue }
         pushChar(char, index)
         index += 1
       }
@@ -1083,10 +1110,9 @@ window.__ModuleLoader__.load({
     /**
      * Wrap each text node with its source offsets and paint annotated ranges.
      *
-     * The DOM keeps one text node per Markdown text node: the per-character
-     * source offsets live in a WeakMap instead of being encoded as one element
-     * per character. That keeps selection natural (any character can be a
-     * boundary) and keeps the DOM small.
+     * Mapping is per block: every rendered block carries the source range it
+     * came from, and only that slice is scanned for the block's text. A drift in
+     * one block can therefore never shift the offsets of a later block.
      * @param container - the rendered Markdown root.
      * @param source - the file text.
      * @param annotations - ranges to highlight.
@@ -1101,7 +1127,24 @@ window.__ModuleLoader__.load({
         }
         return false
       }
-      const visible = visibleSource(source)
+      const blockOf = (node) => {
+        let element = node.parentElement
+        while (element && element !== container) {
+          if (element.hasAttribute && element.hasAttribute('data-s')) return element
+          element = element.parentElement
+        }
+        return null
+      }
+      const visibleByBlock = new Map()
+      const visibleFor = (block) => {
+        if (visibleByBlock.has(block)) return visibleByBlock.get(block)
+        const start = Number(block.getAttribute('data-s'))
+        const end = Number(block.getAttribute('data-e'))
+        const slice = source.slice(start, end)
+        const visible = visibleSource(slice).map((entry) => ({ char: entry.char, offset: entry.offset + start }))
+        visibleByBlock.set(block, visible)
+        return visible
+      }
       const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
       const textNodes = []
       let node = walker.nextNode()
@@ -1109,26 +1152,33 @@ window.__ModuleLoader__.load({
         if (!insideMath(node)) textNodes.push(node)
         node = walker.nextNode()
       }
-      // Character offsets for every text node, keyed by the node itself.
-      let pointer = 0
+      const pointers = new Map()
       for (const textNode of textNodes) {
         const chars = Array.from(textNode.nodeValue ?? '')
         if (chars.length === 0) continue
+        const block = blockOf(textNode)
+        if (block === null) continue
+        const visible = visibleFor(block)
+        let pointer = pointers.get(block) ?? 0
         const offsets = []
         for (const char of chars) {
+          const from = pointer
           let guard = 0
-          while (pointer < visible.length && visible[pointer].char !== char && guard < 400) { pointer += 1; guard += 1 }
+          while (pointer < visible.length && visible[pointer].char !== char && guard < 24) { pointer += 1; guard += 1 }
           if (pointer < visible.length && visible[pointer].char === char) {
             offsets.push(visible[pointer].offset)
             pointer += 1
           } else {
-            offsets.push(pointer < visible.length ? visible[pointer].offset : source.length)
+            // A stray character (an unmatched marker, for example) must not
+            // drag the rest of the block to the end: keep the pointer and give
+            // this character the current offset.
+            pointer = from
+            offsets.push(visible[from] !== undefined ? visible[from].offset : Number(block.getAttribute('data-e')))
           }
         }
+        pointers.set(block, pointer)
         textOffsetMaps.set(textNode, offsets)
       }
-      const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
-      // Paint one annotated range inside one text node.
       const paint = (textNode, from, to, annotation) => {
         const map = textOffsetMaps.get(textNode)
         if (!map) return
@@ -1174,8 +1224,6 @@ window.__ModuleLoader__.load({
       }
       for (const annotation of annotations) {
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
-        // Re-read the nodes for every annotation: painting one range splits the
-        // text nodes the next range may need.
         const current = []
         const reader = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
         let current2 = reader.nextNode()
@@ -1183,10 +1231,9 @@ window.__ModuleLoader__.load({
           if (textOffsetMaps.has(current2) && !insideMath(current2)) current.push(current2)
           current2 = reader.nextNode()
         }
-        for (const textNode of current) {
-          paint(textNode, annotation.start, annotation.end, annotation)
-        }
+        for (const textNode of current) paint(textNode, annotation.start, annotation.end, annotation)
       }
+      const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
       container.onclick = (event) => {
         const mark = event.target?.closest?.('mark[data-ann]')
         if (!mark) return
@@ -1195,6 +1242,7 @@ window.__ModuleLoader__.load({
         if (annotation) onOpen(annotation, event)
       }
     }
+
 
     function renderDocument(source, annotations, onOpen) {
       return blocksOf(source).map((block, index) => {

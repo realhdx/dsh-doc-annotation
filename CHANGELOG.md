@@ -1,3 +1,8 @@
+## 0.2.10 (2026-12-11)
+
+- **修复选区偏移在文档后半段失准**：映射改为**按块**——markdown-it 给每个渲染块打上它来自的源码范围（`data-s`/`data-e`），块内只在该片段里对齐文本；一个块的偏差不会再推移后面所有块（之前作者行、正文后半段会选不中或得到零长度区间）。
+- 对齐算法改为小窗搜索（24 字符）+ 失配不前进；`*`/`_`/`~` 只在同行成对出现时按强调标记跳过，避免 `*通信作者…` 这类单独星号把整块推到末尾。
+- 真实鼠标逐点验证（CDP `Input.dispatchMouseEvent`）：`审读说明` 31..35、`Dixi` 633..637、`qzhong` 1089..1095，三处源码切片与选中文本完全一致；保存/删除批注后高亮正确增删。
 ## 0.2.9 (2026-12-11)
 
 - **修复批注视图里无法用鼠标选中文本**：选区偏移改为按文本节点登记的 WeakMap 逐字映射，DOM 不再逐字拆成 `<span>`；高亮 effect 的依赖改为稳定签名，避免每次渲染重建 `innerHTML` 把选区清掉。
@@ -119,6 +124,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 
