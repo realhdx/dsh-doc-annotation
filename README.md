@@ -1,98 +1,84 @@
-# dsh-doc-annotation
+# dsh-doc-annotation —— DSH 里的文档批注
 
-Inline document annotations for [DeepSeek Harness](https://github.com/deepseek-ai) (DSH): read a Markdown draft in the right sidebar, select a sentence, leave a comment, and the agent receives it as context for its next turn — the way margin notes work on paper.
+**简体中文** · [English](README.en.md)　｜　[功能](#能做什么) · [安装](#开始使用) · [配置](#配置) · [限制](#已知限制)
 
-> Version 0.1.0 — first public release. Behaviour and configuration are documented below; the plugin is a DSH bundle, not an MCP server or a skill.
+在 DeepSeek Harness（DSH）右侧栏读一份 Markdown 稿件，选中一句就能像在纸上写页边批注一样留意见；批注随你下一条消息作为上下文交给 agent，agent 用工具读取、回复并归档。
 
-## What it does
+> 版本 `0.1.0`，首个公开版。这是 **DSH 插件包**（host + client 两个模块），不是 MCP server，也不是 skill。
 
-- **Annotated Markdown view** in the right sidebar: headings, lists, quotes, inline code and fenced blocks render normally, and annotated ranges are highlighted with a line-number badge.
-- **Selection popover** with two actions, placed *below* the selection so it never covers the text you picked:
-  - **Quote** — copies the passage to the clipboard;
-  - **Comment** — opens a docked editor at the bottom of the pane, leaving the document visible and scrollable.
-- **Comment threads** — every annotation keeps a conversation: your replies, the agent's replies, `edit`, `resolve` (which archives it), `reopen` (which recalls it), `delete`.
-- **Timeline** — creation, first delivery, every reply, resolution and archiving are stored; the list shows a one-line summary and the panel shows the full history.
-- **Cross-document list** — annotations from every file in one list, with `jump` (scrolls to the anchor and flashes it), `back` (multi-level document history) and optional grouping by file.
-- **Delivery with the next message** — pending annotations are attached to the turn when you send your message; they do not arrive as a separate chat bubble. A receipt line in the composer area confirms what went out.
-- **Agent tool** — the `annotations` tool lets the agent list, reply to, resolve, archive and reopen annotations; the documented habit is to reply and then resolve in the same turn, so the page stays clean while the record survives.
+## 能做什么
 
-## Install
+| 想做什么 | 现在的行为 |
+| --- | --- |
+| 边看边提意见 | 侧栏「批注视图」自渲染 Markdown：标题、列表、引用、行内代码、代码块；被批注的片段高亮并带行号角标 |
+| 选中一段再说 | 选区下方浮出「引用 / 批注」，不盖住你选的字；取消选中即收起 |
+| 写的时候还想看原文 | 编辑区停靠在页面底部（最高约占窗格 1/3，内部滚动），正文始终可见；回车保存，Shift+回车换行 |
+| 讨论而不是单向留言 | 每条批注是一条线程：你和我都能追加回复、编辑、解决（=归档）、继续讨论（召回）、删除 |
+| 事后复盘 | 时间线记录创建、首次送出、每次回复、解决、归档；列表给一行摘要，面板给完整历史 |
+| 多文件统一管理 | 列表跨文档；「跳转」滚到锚点并闪一下，「返回」多级后退，可「按文件分组」 |
+| 归档不丢证据 | 每次投递都记 `meta.deliveries`（最近 100 条，含**实际送出的原文**），`annotations(action:"history")` 可回放 |
+| 页面保持干净 | 我回复并确认已修后会在同一轮归档；你随时可从「显示已归档 → 继续讨论」召回 |
 
-Requires a DSH installation with a profile (this release was developed against DSH `0.2.2-rc.5`).
+## 开始使用
 
-### From a folder (recommended while iterating)
+两种安装方式，任选一种。**装完都要重启 DSH**——客户端模块只在启动时加载。
 
-```powershell
-# 1) copy this repository folder somewhere stable, e.g. %USERPROFILE%\.dsh\plugins\dsh-doc-annotation
-# 2) add it to a profile
-dsh plugin install <path-to-folder>      # if your build has the plugin CLI
-# or use the in-app plugin manager: install bundle → pick the folder
-# 3) restart DSH (client-side plugin code is only loaded at start-up)
+| 自己安装 | 交给 AI 安装 |
+| --- | --- |
+| 下载 [v0.1.0 发行包](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.1.0) 的 ZIP 和同名 `.sha256`，按 [INSTALL.md](INSTALL.md) 操作。 | 把下面这句话发给能操作目标电脑的 AI，它按 [AI 部署指南](docs/AI-DEPLOY.md) 自行安装、核验并汇报。 |
+
+```text
+请从 https://github.com/realhdx/dsh-doc-annotation/releases 下载最新的 dsh-doc-annotation 发行包，
+按包内 docs/AI-DEPLOY.md 在目标电脑的 DSH 上用起来：装进指定 profile、重启 DSH、用 HTTP 路由和界面两项核验，把结果告诉我。
 ```
 
-Manual installation is documented in [INSTALL.md](INSTALL.md): edit `<profile>/package.json`, add the `link:` dependency and the bundle id, then create the junction in `node_modules`.
+### 运行要求
 
-### Updating
+- 一个可用的 DSH 安装（本版在 `0.2.2-rc.5` 上开发与验收）。
+- 目标 profile 的 `package.json` 必须是 **无 BOM 的 UTF-8**（带 BOM 会让 DSH 启动时报 `Unexpected token ''`）。
+- 批注只支持 Markdown / 纯文本；PDF、Word 仍是内置预览。
 
-Replace the folder contents and restart DSH. Host-side changes (routes, tools) reload when the bundle is reinstalled; **client-side changes only take effect after a restart**.
+## 配置
 
-## Configuration
+写在插件行的 `config` 里（或 profile 的 `cordis.patch.yml`）：
 
-Set these in the plugin row's `config` (or in the profile's `cordis.patch.yml`):
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `attachMode` | `context` | 批注并入本轮上下文，聊天里不出气泡，输入框上方有回执；改 `message` 则单独发一条消息 |
+| `clearOnSend` | `false` | `true` 投递后即删除；`false` 保留并标为已发 |
+| `theme` | `auto` | 跟随宿主明暗；`light` / `dark` 强制面板配色 |
+| `maxAnnotationsPerFile` | `500` | 单文件上限 |
+| `storageDir` | profile 下 `storage/doc-annotation` | 存储目录覆盖 |
 
-| Key | Default | Meaning |
-|---|---|---|
-| `clearOnSend` | `false` | `true` deletes annotations after delivery; `false` keeps them and marks them delivered |
-| `attachMode` | `context` | `context` joins the turn as context (no chat bubble); `message` sends a separate user message |
-| `theme` | `auto` | `auto` follows the host theme; `light` / `dark` force the panel colours |
-| `maxAnnotationsPerFile` | `500` | Per-file cap |
-| `storageDir` | profile `storage/doc-annotation` | Override the storage directory |
-| `defaultView` | `annotated` | Reserved |
+完整说明见 [docs/CONFIG.md](docs/CONFIG.md)。
 
-Full reference: [docs/CONFIG.md](docs/CONFIG.md).
+## 数据在哪
 
-## Where annotations live
+`<profile>/storage/doc-annotation/annotations.json`。不写工作区、不进 git；**只在本机**，不随仓库或插件目录同步。
 
-`<profile>/storage/doc-annotation/annotations.json` (fallback `~/.dsh/doc-annotation/`). Nothing is written into your workspace, and nothing is committed to git. Annotations are per-machine: they do not travel with the repository or the plugin folder.
+## 已知限制
 
-## Known limitations
+- 仅 Markdown / 纯文本有行内批注。
+- 高亮只出现在插件的批注视图，内置预览里没有。
+- 文档席位拿不到输入框的编辑接口，所以「引用」是把文字复制到剪贴板，不能插进草稿。
+- `context` 模式下附带的批注不进聊天记录；回执、投递日志和批注时间线是记录来源。
+- 客户端代码不能热更新，任何界面改动都要重启 DSH。
+- 0.1.0 之前归档的旧记录，其归档时间是推算值（`archivedAtInferred`）。
 
-- Markdown and plain text only; PDF and Word keep the built-in preview and have no inline annotations.
-- Highlights only exist in the plugin's own annotated view, not in the built-in preview.
-- The composer's editor API is not reachable from a document pane, so **Quote copies to the clipboard** instead of inserting a quote block.
-- In `context` mode the attached comments do not appear in the chat transcript; the composer receipt and the annotation timeline are the record.
-- Client code cannot hot-reload: every UI change requires restarting DSH.
-- Annotations archived before 0.1.0 have an estimated `archivedAt` marked `archivedAtInferred`.
-
-## Layout
+## 目录
 
 ```
-index.js              host side: storage, HTTP routes, agent tool, delivery hooks
-client.js             React UI: annotated view, selection popover, panel, list, composer dock
-cordis.patch.yml      plugin row and defaults
-locale/               plugin page strings
-docs/DETAIL.md        behaviour and limits in detail
-docs/CONFIG.md        every configuration key
-tools/parse-smoke.mjs regression check for the Markdown parser and theme tokens
-tools/backfill-archived-at.mjs  one-off migration for old archived records
+index.js              host：存储、HTTP 路由、agent 工具、投递钩子
+client.js             React UI：批注视图、选区浮层、底部面板、列表、输入框 dock
+cordis.patch.yml      插件行与默认配置
+locale/               插件页文案
+docs/DETAIL.md        行为与限制细节
+docs/CONFIG.md        全部配置项
+docs/AI-DEPLOY.md     交给 AI 的部署指南
+tools/parse-smoke.mjs Markdown 解析器与主题变量回归自检
+tools/backfill-archived-at.mjs 旧归档记录的一次性补时间戳
 ```
-
-## Development
-
-```powershell
-# parser + theme-token regression check (needs Node 20+)
-node tools/parse-smoke.mjs
-
-# host routes of a running DSH (port from the app URL)
-Invoke-WebRequest 'http://127.0.0.1:<port>/doc-annotation/all' -UseBasicParsing
-```
-
-The plugin has no build step: `client.js` is a plain ES module registered through `window.__ModuleLoader__`.
-
-## 中文简介
-
-在 DSH 右侧栏打开一份 Markdown 稿件，选中文字即可「引用」或「批注」；批注存本机 profile，随你下一条消息作为上下文交给 agent，agent 用 `annotations` 工具读取、回复与归档。批注支持线程、编辑、解决（=归档）、继续讨论（召回）、时间线与跨文档列表。详见 [docs/DETAIL.md](docs/DETAIL.md)。
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT，见 [LICENSE](LICENSE)。
