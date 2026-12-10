@@ -3,6 +3,8 @@
 - **批注视图的 Markdown 改用真正的渲染引擎**：`markdown-it`（HTML 透传）+ 随包 KaTeX，与内置预览同款。公式（含 `\big`/`\quad`/`\tag`/`\dot`）、图片（`![alt](相对路径)` 经 `/doc-annotation/raw`）、内联 HTML（`<sup>`/`<mark>`）、表格、代码块、脚注式上标都按原文渲染。
 - 批注偏移改为**可见字符对齐**：把源码里读者能看到的字符与源码偏移建表（跳过标记语法、HTML 标签、链接目标、公式体），渲染后按连续段给每个文本片段写 `data-s/data-e`，选区→偏移继续精确；高亮按同一张表回贴。
 - 新增 `vendor/markdown-it`（123 KB）与 `vendor/katex`（含字体，1.4 MB），离线可用。
+- 选区偏移改为按文本节点登记的 **WeakMap 逐字映射**：DOM 不再逐字切分，真实鼠标拖选可直接选中并落回源码偏移；高亮 effect 依赖稳定签名，不再重建 innerHTML 清掉选区。
+- 实测：真实鼠标拖选标题「以溃灭事」→ 批注 data-s=2 data-e=6（源码偏移一致）；点击高亮打开面板、删除后高亮消失。
 - 实测：测试文档里公式 2 处、图片 1 张、`<sup>`/`<mark>`、表格、代码块全部正确；选中「普通」保存批注得到 `data-s=13 data-e=15`，与源码偏移一致。稿件 16,959 字：KaTeX 节点 289 个、块级公式 18 个、无 `\big` 等原样文本、`scrollWidth = clientWidth`。
 ## 0.2.7 (2026-12-11)
 
@@ -112,6 +114,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

@@ -1081,8 +1081,12 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Give every text run its source offset and wrap annotated ranges, so a
-     * selection keeps producing real source offsets.
+     * Wrap each text node with its source offsets and paint annotated ranges.
+     *
+     * The DOM keeps one text node per Markdown text node: the per-character
+     * source offsets live in a WeakMap instead of being encoded as one element
+     * per character. That keeps selection natural (any character can be a
+     * boundary) and keeps the DOM small.
      * @param container - the rendered Markdown root.
      * @param source - the file text.
      * @param annotations - ranges to highlight.
@@ -1105,12 +1109,11 @@ window.__ModuleLoader__.load({
         if (!insideMath(node)) textNodes.push(node)
         node = walker.nextNode()
       }
-      const spans = []
+      // Character offsets for every text node, keyed by the node itself.
       let pointer = 0
       for (const textNode of textNodes) {
-        const raw = Array.from(textNode.nodeValue ?? '')
-        if (raw.length === 0) continue
-        const chars = raw.map((char) => (char === '\n' || char === '\r' || char === '\t' ? ' ' : char))
+        const chars = Array.from(textNode.nodeValue ?? '')
+        if (chars.length === 0) continue
         const offsets = []
         for (const char of chars) {
           let guard = 0
@@ -1122,67 +1125,68 @@ window.__ModuleLoader__.load({
             offsets.push(pointer < visible.length ? visible[pointer].offset : source.length)
           }
         }
-        let runStart = 0
-        const runs = []
-        for (let index = 0; index < raw.length; index += 1) {
-          const next = index + 1
-          if (next >= raw.length || offsets[next] !== offsets[index] + 1) {
-            runs.push({ start: runStart, end: next })
-            runStart = next
+        textOffsetMaps.set(textNode, offsets)
+      }
+      const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
+      // Paint one annotated range inside one text node.
+      const paint = (textNode, from, to, annotation) => {
+        const map = textOffsetMaps.get(textNode)
+        if (!map) return
+        const chars = Array.from(textNode.nodeValue ?? '')
+        let localFrom = -1
+        let localTo = -1
+        for (let index = 0; index < map.length; index += 1) {
+          const offset = map[index]
+          if (offset >= from && offset < to) {
+            if (localFrom < 0) localFrom = index
+            localTo = index + 1
           }
         }
+        if (localFrom < 0 || localTo <= localFrom) return
+        const head = chars.slice(0, localFrom).join('')
+        const body = chars.slice(localFrom, localTo).join('')
+        const tail = chars.slice(localTo).join('')
+        const parent = textNode.parentNode
+        if (!parent) return
+        const mark = document.createElement('mark')
+        mark.setAttribute('data-ann', String(annotation.id))
+        mark.setAttribute('data-s', String(from))
+        mark.setAttribute('data-e', String(to))
+        if (annotation.note) mark.title = annotation.note
+        const colors = MARK_COLORS[annotation.status] ?? MARK_COLORS.draft
+        mark.style.background = colors.background
+        mark.style.borderBottom = colors.borderBottom
+        mark.textContent = body
+        textOffsetMaps.set(mark.firstChild, map.slice(localFrom, localTo))
         const fragment = document.createDocumentFragment()
-        for (const run of runs) {
-          const span = document.createElement('span')
-          span.setAttribute('data-s', String(offsets[run.start]))
-          span.setAttribute('data-e', String(offsets[run.end - 1] + 1))
-          span.textContent = raw.slice(run.start, run.end).join('')
-          fragment.appendChild(span)
-          spans.push(span)
+        if (head !== '') {
+          const before = document.createTextNode(head)
+          textOffsetMaps.set(before, map.slice(0, localFrom))
+          fragment.appendChild(before)
         }
-        textNode.parentNode.replaceChild(fragment, textNode)
+        fragment.appendChild(mark)
+        if (tail !== '') {
+          const after = document.createTextNode(tail)
+          textOffsetMaps.set(after, map.slice(localTo))
+          fragment.appendChild(after)
+        }
+        parent.replaceChild(fragment, textNode)
       }
       for (const annotation of annotations) {
         if (!Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)) continue
-        for (const span of spans) {
-          if (!span.parentNode) continue
-          const spanStart = Number(span.getAttribute('data-s'))
-          const spanEnd = Number(span.getAttribute('data-e'))
-          const from = Math.max(spanStart, annotation.start)
-          const to = Math.min(spanEnd, annotation.end)
-          if (to <= from) continue
-          const text = span.textContent ?? ''
-          const mark = document.createElement('mark')
-          mark.setAttribute('data-ann', String(annotation.id))
-          mark.setAttribute('data-s', String(from))
-          mark.setAttribute('data-e', String(to))
-          if (annotation.note) mark.title = annotation.note
-          const colors = MARK_COLORS[annotation.status] ?? MARK_COLORS.draft
-          mark.style.background = colors.background
-          mark.style.borderBottom = colors.borderBottom
-          mark.textContent = text.slice(from - spanStart, to - spanStart)
-          const head = text.slice(0, from - spanStart)
-          const tail = text.slice(to - spanStart)
-          if (head !== '') {
-            const before = document.createElement('span')
-            before.setAttribute('data-s', String(spanStart))
-            before.setAttribute('data-e', String(from))
-            before.textContent = head
-            span.parentNode.insertBefore(before, span)
-          }
-          span.parentNode.insertBefore(mark, span)
-          if (tail !== '') {
-            const after = document.createElement('span')
-            after.setAttribute('data-s', String(to))
-            after.setAttribute('data-e', String(spanEnd))
-            after.textContent = tail
-            span.parentNode.insertBefore(after, span)
-          }
-          span.parentNode.removeChild(span)
-          break
+        // Re-read the nodes for every annotation: painting one range splits the
+        // text nodes the next range may need.
+        const current = []
+        const reader = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null)
+        let current2 = reader.nextNode()
+        while (current2) {
+          if (textOffsetMaps.has(current2) && !insideMath(current2)) current.push(current2)
+          current2 = reader.nextNode()
+        }
+        for (const textNode of current) {
+          paint(textNode, annotation.start, annotation.end, annotation)
         }
       }
-      const byId = new Map(annotations.map((annotation) => [String(annotation.id), annotation]))
       container.onclick = (event) => {
         const mark = event.target?.closest?.('mark[data-ann]')
         if (!mark) return
@@ -1233,8 +1237,18 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------- offset reading
 
+    /** Per-character source offsets for a rendered text node. */
+    const textOffsetMaps = new WeakMap()
+
     /** Source offset for a DOM point inside an offset-carrying element. */
     function offsetAt(node, offset) {
+      if (node && node.nodeType === 3) {
+        const map = textOffsetMaps.get(node)
+        if (map) {
+          if (offset >= map.length) return map.length === 0 ? null : map[map.length - 1] + 1
+          return map[offset]
+        }
+      }
       let element = node && node.nodeType === 3 ? node.parentElement : node
       let guard = 0
       while (element && guard < 40) {
@@ -2329,6 +2343,10 @@ window.__ModuleLoader__.load({
       const [mdHtml, setMdHtml] = useState('')
       const [mdFailed, setMdFailed] = useState('')
 
+      const annotationsSignature = annotations
+        .map((annotation) => annotation.id + ':' + annotation.start + ':' + annotation.end + ':' + annotation.status)
+        .join('|')
+
       useEffect(() => {
         if (!isMarkdown || source === '') return undefined
         let cancelled = false
@@ -2361,7 +2379,7 @@ window.__ModuleLoader__.load({
           openPanel(annotation, event)
         })
         return undefined
-      }, [isMarkdown, mdHtml, source, annotations, panel, props.focusId])
+      }, [isMarkdown, mdHtml, source, annotationsSignature, panel, props.focusId])
 
       // Jumping from the list scrolls the annotation into view once, then
       // clears the target so ordinary scrolling stays free.
