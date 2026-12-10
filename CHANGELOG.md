@@ -1,3 +1,6 @@
+## 0.2.17 (2026-12-11)
+
+- **同一个字形多次出现时，高亮选中的那一次**：公式里 `K_k` 出现两次时，选第一个就高亮第一个、选第二个就高亮第二个（批注记录 `suffix` = 第几次出现，绘制按 occurrence 取）；写批注期间与保存后一致。实测：第一个 K_k 选区 left=904 → 高亮 903/919；第二个 left=951 → 高亮 949/966。
 ## 0.2.16 (2026-12-11)
 
 - **多字形公式批注也能高亮**：选中 `K_k` 这类跨多个 KaTeX 文本节点的片段时，按字符序列匹配，分别包住 `K`、`k` 两个字形（写批注期间与保存后都生效），不再出现“面板打开了但没有高亮”。
@@ -158,6 +161,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

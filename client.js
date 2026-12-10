@@ -1141,6 +1141,58 @@ window.__ModuleLoader__.load({
       return glyph
     }
 
+    /** Glyph characters that carry a visible symbol (no spaces / zero width). */
+    function glyphTokensOf(glyph) {
+      return Array.from(String(glyph)).filter((ch) => ch.trim() !== '' && !/[\u200b\u200c\u200d\ufe0f]/.test(ch))
+    }
+
+    /** Whether a glyph char is layout-only (spaces, zero-width). */
+    function isGlyphSpace(ch) {
+      return ch.trim() === '' || /[\u200b\u200c\u200d\ufe0f]/.test(ch)
+    }
+
+    /**
+     * All occurrences of a glyph sequence inside one formula, as
+     * [{ node, index }] lists in DOM order. Used to highlight exactly the
+     * occurrence the user selected (the second K_k, not the first).
+     */
+    function collectGlyphMatches(mathNode, tokens) {
+      if (tokens.length === 0) return []
+      const walker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, {
+        acceptNode: (node) => (node.parentElement?.closest?.('.katex-mathml') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      })
+      const chars = []
+      let node = walker.nextNode()
+      while (node) {
+        const value = Array.from(node.nodeValue ?? '')
+        for (let index = 0; index < value.length; index += 1) chars.push({ node, index, char: value[index] })
+        node = walker.nextNode()
+      }
+      const matches = []
+      let cursor = 0
+      while (cursor < chars.length) {
+        const parts = []
+        let tokenIndex = 0
+        let scan = cursor
+        while (scan < chars.length && tokenIndex < tokens.length) {
+          const entry = chars[scan]
+          if (isGlyphSpace(entry.char)) { scan += 1; continue }
+          if (normalizeGlyph(entry.char) === normalizeGlyph(tokens[tokenIndex])) {
+            parts.push(entry)
+            tokenIndex += 1
+          }
+          scan += 1
+        }
+        if (tokenIndex === tokens.length) {
+          matches.push(parts)
+          cursor = scan
+        } else {
+          cursor += 1
+        }
+      }
+      return matches
+    }
+
     function latexVisible(latex, base) {
       const COMMANDS = {
         rho: 'ρ', pi: 'π', sigma: 'σ', mu: 'μ', phi: 'φ', varphi: 'φ', Phi: 'Φ',
@@ -1466,40 +1518,30 @@ window.__ModuleLoader__.load({
         }
       }
       // Formula-glyph annotations: the range is the whole formula, the prefix
-      // holds the selected glyphs, so only those glyphs get wrapped. Multi-glyph
-      // picks (for example "K k") are matched as a sequence across text nodes.
-      const glyphTokens = (glyph) => Array.from(String(glyph)).filter((ch) => ch.trim() !== '' && !/[\u200b\u200c\u200d\ufe0f]/.test(ch))
+      // holds the selected glyphs and the suffix the occurrence index, so the
+      // second K_k highlights the second K_k rather than the first.
       for (const annotation of resolved) {
         const glyph = String(annotation.prefix ?? '').trim()
-        const tokens = glyphTokens(glyph)
+        if (glyph === '') continue
+        const tokens = glyphTokensOf(glyph)
         if (tokens.length === 0) continue
         const mathNode = Array.from(container.querySelectorAll('[data-ms][data-me]')).find((node) => (
           Number(node.getAttribute('data-ms')) === annotation.start
           && Number(node.getAttribute('data-me')) === annotation.end
         ))
         if (!mathNode) continue
-        const walker = document.createTreeWalker(mathNode, NodeFilter.SHOW_TEXT, {
-          acceptNode: (node) => (node.parentElement?.closest?.('.katex-mathml') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-        })
-        const targets = []
-        let tokenIndex = 0
-        let node = walker.nextNode()
-        while (node && tokenIndex < tokens.length) {
-          const chars = Array.from(node.nodeValue ?? '')
-          let first = -1
-          let last = -1
-          for (let index = 0; index < chars.length && tokenIndex < tokens.length; index += 1) {
-            const char = chars[index]
-            if (char.trim() === '' || /[\u200b\u200c\u200d\ufe0f]/.test(char)) continue
-            if (normalizeGlyph(char) !== normalizeGlyph(tokens[tokenIndex])) continue
-            if (first < 0) first = index
-            last = index
-            tokenIndex += 1
-          }
-          if (first >= 0) targets.push({ node, from: first, to: last + 1 })
-          node = walker.nextNode()
+        const matches = collectGlyphMatches(mathNode, tokens)
+        if (matches.length === 0) continue
+        const rawOrdinal = Number(annotation.suffix)
+        const ordinal = Number.isInteger(rawOrdinal) && rawOrdinal >= 0 ? Math.min(rawOrdinal, matches.length - 1) : 0
+        const parts = matches[ordinal]
+        const byNode = new Map()
+        for (const part of parts) {
+          const current = byNode.get(part.node)
+          if (current === undefined) byNode.set(part.node, { from: part.index, to: part.index + 1 })
+          else current.to = part.index + 1
         }
-        for (const target of targets) paintAt(target.node, target.from, target.to, annotation)
+        for (const [node, span] of byNode) paintAt(node, span.from, span.to, annotation)
       }
 
       container.onmousedown = (event) => {
@@ -2699,7 +2741,7 @@ window.__ModuleLoader__.load({
         const composing = panel && panel.mode === 'compose'
           && Number.isInteger(panel.start) && Number.isInteger(panel.end)
           && panel.end > panel.start
-          ? [{ id: '__draft__', start: panel.start, end: panel.end, status: 'draft', line: 0, note: '', quote: '', prefix: panel.glyph ?? '' }]
+          ? [{ id: '__draft__', start: panel.start, end: panel.end, status: 'draft', line: 0, note: '', quote: '', prefix: panel.glyph ?? '', suffix: String(panel.ordinal ?? 0) }]
           : []
         decorateMarkdown(root, source, visible.concat(composing), (annotation, event) => {
           if (annotation && annotation.id === '__draft__') return
@@ -2766,6 +2808,20 @@ window.__ModuleLoader__.load({
           const me = Number(startMath.getAttribute('data-me'))
           const glyph = String(selection.toString()).trim()
           if (Number.isFinite(ms) && Number.isFinite(me) && me > ms && glyph !== '') {
+            let ordinal = 0
+            try {
+              const matches = collectGlyphMatches(startMath, glyphTokensOf(glyph))
+              if (matches.length > 1) {
+                const anchor = range.startContainer
+                const anchorOffset = range.startOffset
+                ordinal = matches.filter((parts) => {
+                  const first = parts[0]
+                  if (first.node === anchor) return first.index < anchorOffset
+                  return (first.node.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+                }).length
+                if (ordinal >= matches.length) ordinal = matches.length - 1
+              }
+            } catch { ordinal = 0 }
             const mathRect = range.getBoundingClientRect()
             const stripHeight = 36
             const below = mathRect.bottom + 8
@@ -2776,6 +2832,7 @@ window.__ModuleLoader__.load({
               end: me,
               quote: source.slice(ms, me),
               glyph,
+              ordinal,
               x: Math.min(window.innerWidth - 220, Math.max(12, mathRect.left + mathRect.width / 2 - 90)),
               y,
             })
@@ -2914,6 +2971,7 @@ window.__ModuleLoader__.load({
             quote: effectiveQuote,
             note: draft.note ?? '',
             prefix: glyphText,
+            suffix: glyphText !== '' ? String(Number.isInteger(draft.ordinal) ? draft.ordinal : 0) : '',
             start: draft.start,
             end: draft.end,
             line,
@@ -3025,6 +3083,7 @@ window.__ModuleLoader__.load({
               mode: 'compose',
               quote: (popover.quote || source.slice(popover.start, popover.end)).trim(),
               glyph: popover.glyph ?? '',
+              ordinal: Number.isInteger(popover.ordinal) ? popover.ordinal : 0,
               start: popover.start,
               end: popover.end,
               note: '',
