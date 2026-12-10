@@ -4,7 +4,7 @@
 
 An agent can turn out ten drafts a night. Thanks to it, scaffolding a draft is easy; the fine pass is not: which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent writes the draft and the agent revises it, and yet the day still goes into translating the request: gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". As the tool gets stronger, this **cost of explaining** only becomes more visible: pointing at one sentence takes a paragraph describing it.
 
-Oh no. A whole childhood of corrections never turned me into a linguist or a logician, and I barely learned to say things to people clearly; so why is it that the moment the other side becomes an agent, I am asked to take some course called "prompt engineering"?
+Oh no. A whole childhood of corrections never turned me into a linguist or a logician, and I barely learned to say things to people clearly; so why is it that the moment the other side becomes an agent, I am once again asked to take some course called "prompt engineering"?
 
 That ticket was issued long ago. **People with paper wrote the note beside the very sentence that needed it**: the position itself carried the context, and who said what where was obvious without a separate conversation.
 
@@ -83,6 +83,7 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
 
 
 
