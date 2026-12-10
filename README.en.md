@@ -2,11 +2,13 @@
 
 [简体中文](README.md) · **English**　｜　[Overview](#overview) · [Install](#installation) · [Configuration](#configuration) · [Limitations](#known-limitations)
 
-An agent can turn out ten drafts a night, so the drafting is settled; the fine pass is not. Which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent writes, the agent revises, and I spend the day translating the request, gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". The tool improved, yet the work grew more fiddly, less efficient, and worth less than what the tool itself produces. Am I using the tool, or is it using me, and who is really doing the creating?
+An agent can turn out ten drafts a night, so the drafting is settled; the fine pass is not. Which sentence is wrong, and how should it read, said plainly enough for the other side to find it and fix it. The agent writes, the agent revises, yet the day goes into translating the request, gesturing at the screen, trying to explain what is still wrong with "that sentence in the third paragraph". The stronger the tool, the more visible this **cost of explaining**: pointing at one sentence takes a paragraph describing it.
 
-That cost can be paid differently: point at it. **Paper wrote that answer in the margin**: the note sits beside the sentence that needs it, the position itself carries the context, and who said what where is obvious without a separate conversation.
+Oh no. A whole childhood of corrections never turned me into a linguist or a logician, and I barely learned to say things to people clearly; so why is it that the moment the other side becomes an agent, I am asked to take some course called "prompt engineering"?
 
-dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent; it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
+That ticket was issued long ago. **People with paper wrote the note beside the very sentence that needed it**: the position itself carried the context, and who said what where was obvious without a separate conversation.
+
+dsh-doc-annotation brings that margin back to the screen: open the Markdown draft in the DeepSeek Harness (DSH) right sidebar and comment on the sentence you mean. The note travels with your next message as context for the agent, it answers, you confirm, resolved items archive themselves and can be recalled. **The note stays beside the text instead of dissolving into the chat log.**
 
 It is a DSH plugin bundle (a host module and a client module), version `0.1.1`. **The pen goes back in your hand**, and the tool becomes the efficient help it was meant to be.
 
@@ -81,6 +83,8 @@ tools/backfill-archived-at.mjs one-off migration for old records
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+
 
 
 
