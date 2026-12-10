@@ -2911,38 +2911,39 @@ window.__ModuleLoader__.load({
 
         // Header action inside the built-in preview: hand the current file to
         // our own document tab.
-        // Opening a supported document in the built-in preview switches to the
-        // annotated view once, so a fresh session gets the strip instead of a
-        // read-only preview. Returning to the preview afterwards is respected:
-        // the address is remembered and never forced again in this app run.
-        const autoOpenedDocuments = new Set()
-        const PreviewDocumentAction = (props) => {
-          const session = props.session?.id ?? props.sessionId ?? lastSessionId
-          const absolutePath = props.absolutePath
-          const addressOf = () => `dsh-resource://file/session/${session}/${encodeURI(String(absolutePath).replace(/\\/g, '/'))}`
-          useEffect(() => {
-            if (!session || !absolutePath) return
-            const key = `${session}|${absolutePath}`
-            if (autoOpenedDocuments.has(key)) return
-            autoOpenedDocuments.add(key)
-            try { showDocument(addressOf()) } catch { /* preview already gone */ }
-          }, [session, absolutePath])
-          return iconButton('comment', T.annotatedView, () => {
-            if (!session || !absolutePath) return
-            showDocument(addressOf())
-          })
-        }
-
         ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({
           name: 'sidebar.right.tab.document.actions',
           id: 'doc-annotation-open',
           order: 10,
-        }, PreviewDocumentAction)), 'doc-annotation: preview header action')
+        }, (props) => iconButton('comment', T.annotatedView, () => {
+          const session = props.session?.id ?? props.sessionId ?? lastSessionId
+          if (!session || !props.absolutePath) return
+          showDocument(`dsh-resource://file/session/${session}/${encodeURI(props.absolutePath.replace(/\\/g, '/'))}`)
+        }))), 'doc-annotation: preview header action')
 
+        // Claim the supported extensions at the highest resolver band, so a file
+        // link or a workspace row opens the annotated tab directly instead of the
+        // built-in preview. The built-in renderers stay reachable through the
+        // viewer dropdown the document header shows once several match.
+        const ANNOTATED_PATTERNS = [
+          '*.md', '*.markdown',
+          '*.txt', '*.log', '*.csv', '*.tsv',
+          '*.pdf',
+          '*.docx', '*.doc', '*.odt', '*.rtf',
+          '*.pptx', '*.xlsx',
+          '*.png', '*.jpg', '*.jpeg', '*.gif', '*.webp', '*.bmp',
+        ]
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: ANNOTATED_ID,
           kind: 'annotated',
-          title: () => T.annotatedView,
+          patterns: ANNOTATED_PATTERNS,
+          priority: 'extension',
+          title: (address) => {
+            try {
+              const name = decodeURIComponent(String(address).split('/').pop() ?? '')
+              return name === '' ? T.annotatedView : name
+            } catch { return T.annotatedView }
+          },
           guide: [{ id: 'annotated', title: () => T.annotatedView }],
         }), 'doc-annotation: annotated tab type')
 

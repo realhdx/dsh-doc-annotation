@@ -483,3 +483,9 @@ UI 侧另经截图确认：md 公式（行内/块级/跨公式选中出浮条）
 - 实时切换：`MutationObserver` 监听 `<html lang>`，变化时 `emit('*')` 触发重绘。
 - 宿主持有的侧栏 tab 标题在打开时缓存，**叉掉重开**才更新（这是实测结论，不是推测）。
 - 自检：`tools/i18n-check.mjs`（禁止绕过 `L` 的中文文案）、`tools/language-check.mjs`（判定用例）。
+
+### 默认渲染器（0.2.2）
+
+`ctx.sidebarRightTabs.register` 增加 `patterns`（`*.md`/`*.txt`/`*.csv`/`*.pdf`/`*.docx`…）与 `priority: 'extension'`，因此在侧栏解析器里**扩展名注册优先级最高**：文件链接、工具行、工作区列表点开文件时直接进批注视图；内置预览降级为查看器下拉里的另一个选项。`title(address)` 返回文件名，标签页与内置预览同名。
+
+实测（CDP）：点开 `TASK_OS.md` 后侧栏新标签内 `[data-s]` / `[data-e]` 各 28 个（只有批注视图的渲染器会输出这两个属性；内置预览为 0）。

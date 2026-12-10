@@ -1,3 +1,7 @@
+## 0.2.2 (2026-12-11)
+
+- 受支持的格式（md/txt/csv/tsv/pdf/doc/docx/odt/rtf/pptx/xlsx/图片）在侧栏解析器里以 `extension` 优先级注册：**点开文件直接进批注视图**，不再先落到只读的内置预览；内置预览仍可从文件头的查看器下拉选择。
+- 标签页标题取文件名，与内置预览一致。
 ## 0.2.1 (2026-12-11)
 
 - 界面文案中英双语：仅当 DSH 或系统首选语言是中文时用中文，其余一律英文；文案在每次渲染时解析，切换语言无需重启（已打开的侧栏标签页标题由宿主持有，叉掉重开即可更新）。
@@ -77,4 +81,5 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
