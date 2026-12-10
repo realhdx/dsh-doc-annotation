@@ -546,7 +546,7 @@ window.__ModuleLoader__.load({
     /** Render delimited text as a table whose cells keep their source offsets. */
     function renderDelimited(text, delimiter) {
       const rows = parseDelimited(text, delimiter)
-      if (rows.length === 0) return h('div', { style: { opacity: 0.7 } }, '（空文件）')
+      if (rows.length === 0) return h('div', { style: { opacity: 0.7 } }, L('（空文件）', '(empty file)'))
       const cell = { padding: '4px 10px', borderBottom: '1px solid ' + C.border, whiteSpace: 'pre-wrap', verticalAlign: 'top' }
       const headStyle = Object.assign({}, cell, { textAlign: 'left', borderBottom: '2px solid ' + C.border, background: C.panel })
       const spanFor = (item, key) => h('span', { key, 'data-s': item.start, 'data-e': item.end }, item.text)
@@ -839,7 +839,7 @@ window.__ModuleLoader__.load({
     function within(promise, ms) {
       return Promise.race([
         promise,
-        new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error(`读取超时（${ms}ms）`)), ms); if (timer.unref) timer.unref() }),
+        new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error(L(`读取超时（${ms}ms）`, `read timed out (${ms}ms)`))), ms); if (timer.unref) timer.unref() }),
       ])
     }
 
@@ -1174,7 +1174,7 @@ window.__ModuleLoader__.load({
         if (!draft || draft.dragging) return
         const note = String(draft.note ?? '').trim()
         if (note === '' && String(draft.quote ?? '') === '') {
-          setError('写一句意见再保存；位置已经记录，agent 会自己看这块区域。')
+          setError(L('写一句意见再保存；位置已经记录，agent 会自己看这块区域。', 'Write a comment before saving; the position is recorded and the agent can inspect that region.'))
           return
         }
         setBusy(true)
@@ -1224,13 +1224,13 @@ window.__ModuleLoader__.load({
 
       if (status.state === 'failed') {
         return h('div', { style: { padding: 12, fontSize: 12, color: '#c0392b', wordBreak: 'break-all' } },
-          `PDF 渲染失败：${status.error}`)
+          L(`PDF 渲染失败：${status.error}`, `PDF render failed: ${status.error}`))
       }
 
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, height: '100%', minHeight: 0 } },
         h('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 12 } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, opacity: 0.7 } },
-          '选中文字即可批注；在空白处拖动可直接框选'),
+          L('选中文字即可批注；在空白处拖动可直接框选', 'Select text to comment, or drag on empty space to frame a region')),
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
         pages.map((page) => h('div', {
           key: page,
@@ -1273,7 +1273,7 @@ window.__ModuleLoader__.load({
 
         boxes.filter(annotation => Number(annotation.page) === page).map(annotation => h('div', {
           key: annotation.id,
-          title: annotation.note || annotation.quote || '(无备注)',
+          title: annotation.note || annotation.quote || L('(无备注)', '(no note)'),
           style: {
             position: 'absolute',
             left: `${annotation.rect.x * 100}%`,
@@ -1307,10 +1307,10 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button', style: buttonStyle,
               onClick: () => setPages((current) => [...current, current[current.length - 1] + 1]),
-            }, '加载下一页'))
+            }, L('加载下一页', 'Load more')))
           : null,
         status.count > 0
-          ? h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.6 } }, `共 ${status.count} 页`)
+          ? h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.6 } }, L(`共 ${status.count} 页`, `${status.count} pages in total`))
           : null,
         ),
         composing && draft && !draft.dragging
@@ -1324,19 +1324,19 @@ window.__ModuleLoader__.load({
           },
           String(draft.quote ?? '') === ''
             ? null
-            : h('div', { style: { fontSize: 12, opacity: 0.85 } }, `引用：${String(draft.quote).slice(0, 160)}`),
+            : h('div', { style: { fontSize: 12, opacity: 0.85 } }, L(`引用：${String(draft.quote).slice(0, 160)}`, `Quote: ${String(draft.quote).slice(0, 160)}`)),
           h('textarea', {
             value: draft.note ?? '',
             autoFocus: true,
             rows: 2,
-            placeholder: '写一句意见；这块区域会连图一起交给 agent',
+            placeholder: L('写一句意见；这块区域会连图一起交给 agent', 'Write a comment; this region goes to the agent together with the image'),
             style: { width: '100%', resize: 'vertical', borderRadius: 6, border: '1px solid ' + C.border, background: 'transparent', color: C.text, padding: 6, fontSize: 13 },
             onChange: (event) => setDraft((current) => (current ? { ...current, note: event.target.value } : current)),
             onKeyDown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save() } },
           }),
           h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
-            h('button', { type: 'button', style: buttonStyle, onClick: () => setDraft(null) }, '取消'),
-            h('button', { type: 'button', style: buttonStyle, disabled: busy, onClick: save }, busy ? '保存中…' : '添加批注')))
+            h('button', { type: 'button', style: buttonStyle, onClick: () => setDraft(null) }, L('取消', 'Cancel')),
+            h('button', { type: 'button', style: buttonStyle, disabled: busy, onClick: save }, busy ? L('保存中…', 'Saving…') : L('添加批注', 'Add annotation'))))
           : null)
     }
 
@@ -1373,7 +1373,7 @@ window.__ModuleLoader__.load({
           })
         } catch { /* logging is best effort */ }
         return h('div', { style: { padding: 12, fontSize: 12, lineHeight: 1.7, color: '#c0392b', wordBreak: 'break-all' } },
-          `页视图出错：${text}`)
+          L(`页视图出错：${text}`, `Page view failed: ${text}`))
       }
     }
 
@@ -1450,7 +1450,7 @@ window.__ModuleLoader__.load({
       const save = async () => {
         if (!draft || draft.dragging) return
         if (String(draft.note ?? '').trim() === '') {
-          setError('写一句意见再保存；位置已经记录，agent 会自己看这块区域。')
+          setError(L('写一句意见再保存；位置已经记录，agent 会自己看这块区域。', 'Write a comment before saving; the position is recorded and the agent can inspect that region.'))
           return
         }
         setBusy(true)
@@ -1488,7 +1488,7 @@ window.__ModuleLoader__.load({
         },
         h('img', {
           src: imageUrl(page),
-          alt: `第 ${page} 页`,
+          alt: L(`第 ${page} 页`, `page ${page}`),
           style: { display: 'block', width: '100%', height: 'auto', userSelect: 'none' },
         }),
         h('div', {
@@ -1501,7 +1501,7 @@ window.__ModuleLoader__.load({
         boxes.filter(annotation => Number(annotation.page) === page).map(annotation => h('button', {
           key: annotation.id,
           type: 'button',
-          title: annotation.note || '(无备注)',
+          title: annotation.note || L('(无备注)', '(no note)'),
           style: {
             position: 'absolute',
             left: `${annotation.rect.x * 100}%`,
@@ -1537,20 +1537,20 @@ window.__ModuleLoader__.load({
           h('textarea', {
             value: draft.note ?? '',
             autoFocus: true,
-            placeholder: '写一句意见；这块区域的图会一并交给 agent，它自己看',
+            placeholder: L('写一句意见；这块区域的图会一并交给 agent，它自己看', 'Write a comment; the image of this region goes to the agent, which inspects it'),
             rows: 2,
             style: { width: '100%', resize: 'vertical', borderRadius: 6, border: '1px solid ' + C.border, background: 'transparent', color: C.text, padding: 6, fontSize: 13 },
             onKeyDown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save() } },
           }),
           h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
-            h('button', { type: 'button', style: buttonStyle, onClick: () => setDraft(null) }, '取消'),
-            h('button', { type: 'button', style: buttonStyle, disabled: busy, onClick: save }, busy ? '保存中…' : '添加批注')))
+            h('button', { type: 'button', style: buttonStyle, onClick: () => setDraft(null) }, L('取消', 'Cancel')),
+            h('button', { type: 'button', style: buttonStyle, disabled: busy, onClick: save }, busy ? L('保存中…', 'Saving…') : L('添加批注', 'Add annotation'))))
           : null)),
         pageCount !== null && pageList[pageList.length - 1] >= pageCount
           ? null
           : h('div', { style: { textAlign: 'center', padding: '4px 0 10px' } },
-            h('button', { type: 'button', style: buttonStyle, onClick: loadMore }, '加载下一页')),
-        pageCount !== null ? h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.6 } }, `共 ${pageCount} 页`) : null)
+            h('button', { type: 'button', style: buttonStyle, onClick: loadMore }, L('加载下一页', 'Load more'))),
+        pageCount !== null ? h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.6 } }, L(`共 ${pageCount} 页`, `${pageCount} pages in total`)) : null)
     }
 
     /**
@@ -1672,7 +1672,7 @@ window.__ModuleLoader__.load({
       const save = async () => {
         if (draft === null || draft.dragging) return
         if (note.trim() === '') {
-          setError('写一句意见再保存；位置已经记录，agent 会自己看这块区域。')
+          setError(L('写一句意见再保存；位置已经记录，agent 会自己看这块区域。', 'Write a comment before saving; the position is recorded and the agent can inspect that region.'))
           return
         }
         setBusy(true)
@@ -1718,7 +1718,7 @@ window.__ModuleLoader__.load({
           setDraft(null)
         },
       },
-        h('div', { style: { fontSize: 12, opacity: 0.7 } }, '图片没有可选文字：直接拖框标注区域'),
+        h('div', { style: { fontSize: 12, opacity: 0.7 } }, L('图片没有可选文字：直接拖框标注区域', 'Images have no selectable text; drag a frame to annotate a region')),
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
         h('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' } },
           h('div', {
@@ -1748,7 +1748,7 @@ window.__ModuleLoader__.load({
           }),
           boxes.map(annotation => h('div', {
             key: annotation.id,
-            title: annotation.note || '(无备注)',
+            title: annotation.note || L('(无备注)', '(no note)'),
             style: {
               position: 'absolute',
               left: `${annotation.rect.x * 100}%`,
@@ -1780,14 +1780,14 @@ window.__ModuleLoader__.load({
             value: note,
             autoFocus: true,
             rows: 2,
-            placeholder: '写一句意见；这块区域会连图一起交给 agent',
+            placeholder: L('写一句意见；这块区域会连图一起交给 agent', 'Write a comment; this region goes to the agent together with the image'),
             style: { width: '100%', resize: 'vertical', borderRadius: 6, border: '1px solid ' + C.border, background: 'transparent', color: C.text, padding: 6, fontSize: 13 },
             onChange: (event) => setNote(event.target.value),
             onKeyDown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save() } },
           }),
           h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
-            h('button', { type: 'button', style: buttonStyle, onClick: () => { setDraft(null); setNote('') } }, '取消'),
-            h('button', { type: 'button', style: buttonStyle, disabled: busy, onClick: save }, busy ? '保存中…' : '添加批注')))
+            h('button', { type: 'button', style: buttonStyle, onClick: () => { setDraft(null); setNote('') } }, L('取消', 'Cancel')),
+            h('button', { type: 'button', style: buttonStyle, disabled: busy, onClick: save }, busy ? L('保存中…', 'Saving…') : L('添加批注', 'Add annotation'))))
           : null)
     }
 
@@ -1810,7 +1810,7 @@ window.__ModuleLoader__.load({
           })
         } catch { /* logging is best effort */ }
         return h('div', { style: { padding: 16, fontSize: 12, color: '#c0392b', wordBreak: 'break-all' } },
-          `批注视图渲染失败：${text}`)
+          L(`批注视图渲染失败：${text}`, `Annotated view failed to render: ${text}`))
       }
     }
 
@@ -1986,7 +1986,7 @@ window.__ModuleLoader__.load({
           const pageNumber = popover.page ?? 1
           if (region && actions()) {
             const percent = (value) => `${Math.round(value * 100)}%`
-            actions().insertQuote(`> 区域引用：第 ${pageNumber} 页 x ${percent(region.x)} y ${percent(region.y)} w ${percent(region.w)} h ${percent(region.h)}`)
+            actions().insertQuote(L(`> 区域引用：第 ${pageNumber} 页 x ${percent(region.x)} y ${percent(region.y)} w ${percent(region.w)} h ${percent(region.h)}`, `> Region quote: page ${pageNumber} x ${percent(region.x)} y ${percent(region.y)} w ${percent(region.w)} h ${percent(region.h)}`))
           }
           setPopover(null)
           return
@@ -2017,7 +2017,7 @@ window.__ModuleLoader__.load({
           },
         })
         if (result.error) {
-          setPanel({ ...draft, mode: draft.mode ?? 'compose', error: `保存失败：${result.error}` })
+          setPanel({ ...draft, mode: draft.mode ?? 'compose', error: L(`保存失败：${result.error}`, `Save failed: ${result.error}`) })
           return
         }
         const block = commentBlock(result.annotation)
@@ -2053,7 +2053,7 @@ window.__ModuleLoader__.load({
         if (text === '' || !annotation) return
         const result = await post('/doc-annotation/reply', { path, id: annotation.id, text, by: 'user' })
         if (result.error) {
-          setPanel({ ...panel, error: `回复失败：${result.error}` })
+          setPanel({ ...panel, error: L(`回复失败：${result.error}`, `Reply failed: ${result.error}`) })
           return
         }
         setPanel({ mode: 'view', annotation: result.annotation, reply: '' })
@@ -2077,7 +2077,7 @@ window.__ModuleLoader__.load({
           },
         })
         if (result.error) {
-          setPanel({ ...draft, error: `保存失败：${result.error}` })
+          setPanel({ ...draft, error: L(`保存失败：${result.error}`, `Save failed: ${result.error}`) })
           return
         }
         setPanel({ mode: 'view', annotation: result.annotation })
@@ -2196,7 +2196,7 @@ window.__ModuleLoader__.load({
                     opacity: reply.by === 'agent' ? 0.95 : 0.85,
                   },
                 }, h('div', { style: { fontSize: 11, opacity: 0.6, marginBottom: 2 } },
-                  reply.by === 'agent' ? 'AI' : '我', ' · ', String(reply.at ?? '').slice(11, 16)),
+            reply.by === 'agent' ? 'AI' : L('我', 'me'), ' · ', String(reply.at ?? '').slice(11, 16)),
                 reply.text)))
               : null,
             (() => {
@@ -2257,15 +2257,15 @@ window.__ModuleLoader__.load({
 
       const textBody = loaded.status === 'failed'
         ? h('div', { key: 'failed', style: { opacity: 0.75, fontSize: 13, lineHeight: 1.6, wordBreak: 'break-all' } },
-          h('div', null, `读取失败：${loaded.error || '未知错误'}`),
+          h('div', null, L(`读取失败：${loaded.error || '未知错误'}`, `Read failed: ${loaded.error || 'unknown error'}`)),
           h('button', {
             type: 'button',
             style: Object.assign({ marginTop: 8 }, buttonStyle),
             onClick: () => { try { props.content?.reload?.() } catch { /* no reload handle */ } },
-          }, '重试'))
+          }, L('重试', 'Retry')))
         : source === ''
           ? h('div', { key: 'loading', style: { opacity: 0.6, fontSize: 12, wordBreak: 'break-all' } },
-            `读取中… kind=${content?.kind ?? 'none'} addr=${address ?? 'none'}`)
+            L(`读取中… kind=${content?.kind ?? 'none'} addr=${address ?? 'none'}`, `Loading… kind=${content?.kind ?? 'none'} addr=${address ?? 'none'}`))
           : (() => {
             try {
               // Archived annotations stay out of the body, except the one being
@@ -2286,7 +2286,7 @@ window.__ModuleLoader__.load({
               })
             } catch (error) {
               return h('div', { key: 'render-error', style: { fontSize: 12, opacity: 0.75 } },
-                `解析失败：${String(error?.message ?? error)}`)
+                L(`解析失败：${String(error?.message ?? error)}`, `Parse failed: ${String(error?.message ?? error)}`))
             }
           })()
 
@@ -2326,9 +2326,9 @@ window.__ModuleLoader__.load({
       const head = `## User Comment · ${annotation.id}`
       const lines = [
         head,
-        (annotation.kind === 'region' ? `第 ${annotation.page} 页` : `第 ${annotation.line} 行`),
+        (annotation.kind === 'region' ? L(`第 ${annotation.page} 页`, `page ${annotation.page}`) : L(`第 ${annotation.line} 行`, `line ${annotation.line}`)),
         `Quote: ${annotation.quote.replace(/\s+/g, ' ')}`,
-        `Comment: ${annotation.note || '(无备注)'}`,
+        `Comment: ${annotation.note || L(L('(无备注)', '(no note)'), '(no note)')}`,
       ]
       return lines.join('\n')
     }
@@ -2362,7 +2362,7 @@ window.__ModuleLoader__.load({
       if (stamp(annotation.sentAt) !== '') rows.push({ at: annotation.sentAt, text: T.tlSent })
       for (const reply of annotation.replies ?? []) {
         if (stamp(reply.at) === '') continue
-        rows.push({ at: reply.at, text: `${reply.by === 'agent' ? 'AI' : '我'}：${String(reply.text ?? '').slice(0, 40)}` })
+        rows.push({ at: reply.at, text: L(`AI：${String(reply.text ?? '').slice(0, 40)}`, `me: ${String(reply.text ?? '').slice(0, 40)}`) })
       }
       if (stamp(annotation.resolvedAt) !== '' && annotation.status === 'resolved') rows.push({ at: annotation.resolvedAt, text: T.tlResolved })
       if (stamp(annotation.archivedAt) !== '' && annotation.status === 'archived') rows.push({ at: annotation.archivedAt, text: T.tlArchived })
@@ -2374,7 +2374,7 @@ window.__ModuleLoader__.load({
       const parts = []
       if (stamp(annotation.createdAt) !== '') parts.push(`${T.tlCreated} ${stamp(annotation.createdAt)}`)
       const replies = (annotation.replies ?? []).length
-      if (replies > 0) parts.push(`${replies} 次回复`)
+      if (replies > 0) parts.push(L(`${replies} 次回复`, `${replies} replies`))
       if (annotation.status === 'archived' && stamp(annotation.archivedAt) !== '') parts.push(`${T.tlArchived} ${stamp(annotation.archivedAt)}`)
       else if (annotation.status === 'resolved' && stamp(annotation.resolvedAt) !== '') parts.push(`${T.tlResolved} ${stamp(annotation.resolvedAt)}`)
       return parts.join(' · ')
@@ -2450,8 +2450,8 @@ window.__ModuleLoader__.load({
       const archivedCount = all.filter(row => row.annotation.status === 'archived').length
       const rows = showArchived ? all : all.filter(row => row.annotation.status !== 'archived')
       const openActive = h('div', { key: 'head', style: Object.assign({ padding: '8px 12px 0', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }, rootStyle()) },
-        h('button', { type: 'button', style: buttonStyle, title: '回到上一个文档（多级后退）', onClick: () => props.onOpenActive?.() },
-          '返回'),
+        h('button', { type: 'button', style: buttonStyle, title: L('回到上一个文档（多级后退）', 'Back to the previous document (multi-step history)'), onClick: () => props.onOpenActive?.() },
+          L('返回', 'Back')),
         archivedCount > 0
           ? h('button', {
             type: 'button', style: buttonStyle,
@@ -2481,11 +2481,11 @@ window.__ModuleLoader__.load({
         },
       },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, opacity: 0.7, fontSize: 12 } },
-        h('span', null, `${path.split(/[\\/]/).pop()} · ${annotation.kind === 'region' ? `第 ${annotation.page} 页` : `${annotation.line} 行`}`),
+        h('span', null, `${path.split(/[\\/]/).pop()} · ${annotation.kind === 'region' ? L(`第 ${annotation.page} 页`, `page ${annotation.page}`) : `${annotation.line} 行`}`),
         h('span', null, statusLabel(annotation.status))),
       h('div', { style: { margin: '6px 0', opacity: 0.8, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } },
         annotation.kind === 'region'
-          ? `区域 x ${Math.round(annotation.rect.x * 100)}% y ${Math.round(annotation.rect.y * 100)}% · ${Math.round(annotation.rect.w * 100)}%×${Math.round(annotation.rect.h * 100)}%`
+          ? L(`区域 x ${Math.round(annotation.rect.x * 100)}% y ${Math.round(annotation.rect.y * 100)}% · ${Math.round(annotation.rect.w * 100)}%×${Math.round(annotation.rect.h * 100)}%`, `region x ${Math.round(annotation.rect.x * 100)}% y ${Math.round(annotation.rect.y * 100)}% · ${Math.round(annotation.rect.w * 100)}%×${Math.round(annotation.rect.h * 100)}%`)
           : annotation.quote),
       h('div', null, annotation.note || '—'),
       h('div', { style: { marginTop: 4, fontSize: 11, opacity: 0.6 } }, timelineSummary(annotation)),
@@ -2496,7 +2496,7 @@ window.__ModuleLoader__.load({
             const address = annotation.address || `dsh-resource://file/session/${sessionId}/${encodeURI(path)}`
             props.onOpen?.(address, annotation.id)
           },
-        }, '跳转'),
+        }, L('跳转', 'Jump')),
         h('button', {
           type: 'button', style: buttonStyle,
           onClick: async () => {
@@ -2579,11 +2579,11 @@ window.__ModuleLoader__.load({
 
     function summariseRow(row) {
       const where = row.annotation.kind === 'region'
-        ? `第 ${row.annotation.page ?? 1} 页`
-        : `第 ${row.annotation.line ?? 0} 行`
+        ? L(`第 ${row.annotation.page ?? 1} 页`, `page ${row.annotation.page ?? 1}`)
+        : L(`第 ${row.annotation.line ?? 0} 行`, `line ${row.annotation.line ?? 0}`)
       const text = String(row.annotation.quote ?? row.annotation.note ?? '').replace(/\s+/g, ' ').slice(0, 36)
       const name = String(row.path ?? '').split(/[\\/]/).pop()
-      return `${name} · ${where} · ${text || '(无摘录)'}`
+      return `${name} · ${where} · ${text || L('(无摘录)', '(no excerpt)')}`
     }
 
     /** Render the dock, surfacing a throw instead of vanishing silently. */
@@ -2592,7 +2592,7 @@ window.__ModuleLoader__.load({
         return Dock(props)
       } catch (error) {
         const text = String(error?.message ?? error)
-        return h('div', { style: { fontSize: 11, color: '#c0392b', padding: '2px 10px' } }, '批注坞渲染失败：' + text)
+        return h('div', { style: { fontSize: 11, color: '#c0392b', padding: '2px 10px' } }, L('批注坞渲染失败：', 'Annotation dock failed to render: ') + text)
       }
     }
 
@@ -2659,7 +2659,7 @@ window.__ModuleLoader__.load({
       const showPending = pending.length > 0 && !hidden
       const delivery = store.lastDelivery
       const receipt = delivery && typeof delivery.at === 'string'
-        ? L(`上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`, `Previous message carried ${delivery.count} annotation(s) · ${delivery.at.slice(11, 16)}`)
+        ? L(L(`上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`, `Previous message carried ${delivery.count} annotation(s) · ${delivery.at.slice(11, 16)}`), `Previous message carried ${delivery.count} annotation(s) · ${delivery.at.slice(11, 16)}`)
         : T.annotatedView
 
       // Insertion happens once, at save time, in the annotation view
@@ -2840,7 +2840,7 @@ window.__ModuleLoader__.load({
             }
           }
           if (cancelled) return
-          if (text === '') setState({ status: 'failed', text: '', error: failure || '文件内容为空', keyPath: '' })
+          if (text === '') setState({ status: 'failed', text: '', error: failure || L('文件内容为空', 'the file is empty'), keyPath: '' })
           else setState({ status: 'ready', text, error: '', keyPath })
         })()
         return () => { cancelled = true }
@@ -2853,7 +2853,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', gap: 8 } },
             h('input', {
               value: typed,
-              placeholder: 'paper/稿件.md',
+              placeholder: L('paper/稿件.md', 'paper/draft.md'),
               onChange: (event) => setTyped(event.target.value),
               onKeyDown: (event) => { if (event.key === 'Enter') props.onOpenPath?.(typed) },
               style: {
@@ -2862,17 +2862,17 @@ window.__ModuleLoader__.load({
                 background: 'transparent',
               },
             }),
-            h('button', { type: 'button', style: buttonStyle, onClick: () => props.onOpenPath?.(typed) }, '打开')),
-          h('div', { style: { opacity: 0.55, fontSize: 12 } }, `session=${lastSessionId || '未知'}`))
+            h('button', { type: 'button', style: buttonStyle, onClick: () => props.onOpenPath?.(typed) }, L('打开', 'Open'))),
+          h('div', { style: { opacity: 0.55, fontSize: 12 } }, L(`session=${lastSessionId || '未知'}`, `session=${lastSessionId || 'unknown'}`)))
       }
       if (state.status === 'failed') {
         return h('div', { style: Object.assign({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }, rootStyle()) },
-          h('div', { style: { opacity: 0.85, wordBreak: 'break-all' } }, `读取失败：${state.error}`),
+          h('div', { style: { opacity: 0.85, wordBreak: 'break-all' } }, L(`读取失败：${state.error}`, `Read failed: ${state.error}`)),
           h('button', { type: 'button', style: buttonStyle, onClick: () => openView('') }, T.switchFile))
       }
       if (state.status !== 'ready') {
         return h('div', { style: Object.assign({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, opacity: 0.7 }, rootStyle()) },
-          h('div', null, `读取中… ${address}`),
+          h('div', null, L(`读取中… ${address}`, `Loading… ${address}`)),
           h('button', { type: 'button', style: buttonStyle, onClick: () => openView('') }, T.switchFile))
       }
       return h(AnnotatedView, {
@@ -3012,6 +3012,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
 
 
