@@ -1373,8 +1373,8 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: TAB_ID,
           kind: 'annotations',
-          title: T.tab,
-          guide: [{ id: 'annotations', title: T.tab }],
+          title: () => T.tab,
+          guide: [{ id: 'annotations', title: () => T.tab }],
         }), 'doc-annotation: annotations tab type')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
@@ -1441,6 +1441,7 @@ window.__ModuleLoader__.load({
     }
   },
 })
+
 
 
 
