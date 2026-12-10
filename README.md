@@ -20,13 +20,14 @@ dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）�
 | 处理过的不占版面 | agent 确认修复后同一轮归档；需要时从「显示已归档 → 继续讨论」召回 |
 | 事后能对上账 | 时间线记录创建、送出、每条回复与归档；投递原文留在 `meta.deliveries`，可用 `annotations(action:"history")` 回放 |
 | 多个文件一起管 | 列表跨文档汇总，支持跳转定位与按文件分组 |
+
 ## 安装
 
-两种方式，任选其一。**安装完成后都需要重启 DSH**：客户端模块只在启动时加载。
+二选一，装完都重启。
 
-| 自行安装 | 交由 AI 安装 |
+| 自己装 | 交给 AI |
 | --- | --- |
-| 下载 [v0.1.1 发行包](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.1.1) 的 ZIP 与同名 `.sha256`，按 [INSTALL.md](INSTALL.md) 操作。 | 将下面这句话发给可操作目标电脑的 agent，它会依照 [AI 部署指南](docs/AI-DEPLOY.md) 安装、核验并汇报。 |
+| 下载 [v0.1.1 发行包](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.1.1) 的 ZIP 与 `.sha256`，按 [INSTALL.md](INSTALL.md) 操作。 | 把下面这句发给能操作目标电脑的 agent，它按 [AI 部署指南](docs/AI-DEPLOY.md) 装好并核验。 |
 
 ```text
 请从 https://github.com/realhdx/dsh-doc-annotation/releases 下载最新的 dsh-doc-annotation 发行包，
@@ -34,69 +35,50 @@ dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）�
 用 HTTP 路由和界面两项核验，把结果告诉我。
 ```
 
-### 运行要求
-
-- 可用的 DSH 安装（本版在 `0.2.2-rc.5` 上开发与验收）。
-- 目标 profile 的 `package.json` 必须是 **UTF-8 且不带 BOM**；带 BOM 时 DSH 启动会报 `Unexpected token ''`。
-- 批注仅支持 Markdown 与纯文本；PDF、Word 仍使用内置预览。
+要求：DSH 可用（本版在 `0.2.2-rc.5` 上验收）；profile 的 `package.json` 必须是 **UTF-8 无 BOM**，带 BOM 会让 DSH 启动报 `Unexpected token ''`。批注只支持 Markdown 与纯文本。
 
 ## 配置
 
-写入插件行的 `config`（或 profile 的 `cordis.patch.yml`）：
+写在插件行的 `config`：
 
-| 键 | 默认值 | 说明 |
+| 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `attachMode` | `context` | 批注并入本轮上下文，聊天记录中不出现额外消息，输入框上方显示回执；设为 `message` 则单独发送一条消息 |
-| `clearOnSend` | `false` | 设为 `true` 时投递后即删除；默认保留并标记为已发送 |
-| `theme` | `auto` | 跟随宿主明暗；`light` / `dark` 强制面板配色 |
-| `maxAnnotationsPerFile` | `500` | 单文件批注上限 |
+| `attachMode` | `context` | 批注并入本轮上下文，不产生聊天气泡；`message` 则单独发一条 |
+| `clearOnSend` | `false` | `true` 投递后即删除，`false` 保留并标记已发 |
+| `theme` | `auto` | 跟随宿主明暗，或 `light` / `dark` 强制 |
+| `maxAnnotationsPerFile` | `500` | 单文件上限 |
 | `storageDir` | profile 下 `storage/doc-annotation` | 覆盖存储目录 |
 
-完整说明见 [docs/CONFIG.md](docs/CONFIG.md)。
+全部细节见 [docs/CONFIG.md](docs/CONFIG.md)。
 
 ## 数据位置
 
-`<profile>/storage/doc-annotation/annotations.json`。不写入工作区，也不进入版本控制；数据仅保存在本机，不随仓库或插件目录同步。
+`<profile>/storage/doc-annotation/annotations.json`：不写工作区、不进版本控制、不随插件目录同步。
 
 ## 已知限制
 
-- 仅 Markdown 与纯文本支持行内批注。
-- 高亮只出现在插件的批注视图，内置预览中不可见。
-- 文档区域无法访问输入框的编辑接口，因此「引用」是把文字复制到剪贴板，不能直接插入草稿。
-- `context` 模式下附带的批注不进入聊天记录；回执、投递日志与批注时间线是记录来源。
-- 客户端代码不支持热更新，界面改动需重启 DSH 后生效。
+- Markdown 与纯文本才有行内批注，PDF、Word 仍是内置预览。
+- 高亮只在插件的批注视图里，内置预览看不到。
+- 文档区域拿不到输入框的编辑接口，所以「引用」是复制到剪贴板，不能插进草稿。
+- `context` 模式下批注不进聊天记录，回执、投递日志与时间线才是记录来源。
+- 客户端代码不能热更新，界面改动需重启 DSH。
 - 0.1.0 之前归档的记录，归档时间为推算值（`archivedAtInferred`）。
-- 进入批注视图的入口见 [INSTALL.md](INSTALL.md#进入批注视图)；0.1.1 起输入框上方有常驻图标，0.1.0 只能依赖会话中出现批注后自动打开。
 
-## 目录结构
+## 目录
 
 ```
 index.js              host：存储、HTTP 路由、agent 工具、投递钩子
 client.js             React UI：批注视图、选区浮层、底部面板、列表、输入框 dock
 cordis.patch.yml      插件行与默认配置
 locale/               插件页文案
-docs/DETAIL.md        行为与限制细节
+docs/DETAIL.md        行为与限制
 docs/CONFIG.md        全部配置项
-docs/AI-DEPLOY.md     交由 AI 执行的部署指南
-tools/parse-smoke.mjs Markdown 解析器与主题变量的回归自检
-tools/backfill-archived-at.mjs 旧归档记录的一次性时间戳补全
+docs/AI-DEPLOY.md     交给 AI 的部署指南
+tools/parse-smoke.mjs 解析器与主题变量回归自检
+tools/backfill-archived-at.mjs 旧记录时间戳补全
 ```
 
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 

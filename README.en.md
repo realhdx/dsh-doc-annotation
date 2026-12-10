@@ -20,13 +20,14 @@ It is a DSH plugin bundle (a host module and a client module), version `0.1.1`.
 | Handled items leave the page | Once the agent confirms a fix it archives in the same turn; recall from "Show archived → Continue discussion" |
 | Reconciling later | The timeline records creation, delivery, every reply and archiving; the delivered text stays in `meta.deliveries`, replayable with `annotations(action:"history")` |
 | Managing several files | One cross-document list with jump-to-anchor and grouping by file |
+
 ## Installation
 
-Choose either path. **Both end with a restart of DSH**: the client module is loaded only at start-up.
+Pick one path; both end with a restart.
 
 | Install it yourself | Hand it to an AI |
 | --- | --- |
-| Download the ZIP and its `.sha256` from the [v0.1.1 release](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.1.1) and follow [INSTALL.md](INSTALL.md). | Send the sentence below to an agent that can operate the target machine; it follows [the AI deploy guide](docs/AI-DEPLOY.md), installs, verifies and reports back. |
+| Download the ZIP and its `.sha256` from the [v0.1.1 release](https://github.com/realhdx/dsh-doc-annotation/releases/tag/v0.1.1) and follow [INSTALL.md](INSTALL.md). | Send the line below to an agent that can operate the target machine; it follows [the AI deploy guide](docs/AI-DEPLOY.md) and verifies the result. |
 
 ```text
 Download the latest dsh-doc-annotation release from https://github.com/realhdx/dsh-doc-annotation/releases
@@ -34,37 +35,33 @@ and follow docs/AI-DEPLOY.md inside the package to install it into the target DS
 and verify both the HTTP route and the UI. Report what you checked.
 ```
 
-### Requirements
-
-- A working DSH installation (this release was developed and verified on `0.2.2-rc.5`).
-- The target profile's `package.json` must be **UTF-8 without a BOM**; with a BOM, DSH fails at start-up with `Unexpected token ''`.
-- Annotations cover Markdown and plain text; PDF and Word keep the built-in preview.
+Requirements: a working DSH (this release was verified on `0.2.2-rc.5`), and a profile `package.json` that is **UTF-8 without a BOM**; a BOM makes DSH fail at start-up with `Unexpected token ''`. Annotations cover Markdown and plain text.
 
 ## Configuration
 
-Set these in the plugin row's `config` (or the profile's `cordis.patch.yml`):
+Set these in the plugin row's `config`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `attachMode` | `context` | Annotations join the turn as context with no extra chat message and a receipt above the composer; `message` sends them as a separate message instead |
-| `clearOnSend` | `false` | When `true`, annotations are deleted after delivery; by default they are kept and marked as sent |
-| `theme` | `auto` | Follows the host appearance; `light` / `dark` force the panel colours |
+| `attachMode` | `context` | Annotations join the turn as context with no chat bubble; `message` sends them separately |
+| `clearOnSend` | `false` | `true` deletes after delivery, `false` keeps and marks them sent |
+| `theme` | `auto` | Follow the host appearance, or force `light` / `dark` |
 | `maxAnnotationsPerFile` | `500` | Per-file limit |
 | `storageDir` | profile `storage/doc-annotation` | Overrides the storage directory |
 
-Full reference: [docs/CONFIG.md](docs/CONFIG.md).
+Details: [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Where annotations live
 
-`<profile>/storage/doc-annotation/annotations.json`. Nothing is written into the workspace or committed to version control, and the data stays on that machine; it does not travel with the repository or the plugin folder.
+`<profile>/storage/doc-annotation/annotations.json`, outside the workspace, out of version control, and not synced with the plugin folder.
 
 ## Known limitations
 
-- Inline annotations cover Markdown and plain text only.
-- Highlights appear in the plugin's annotated view, not in the built-in preview.
-- The document pane cannot reach the composer's editor API, so **Quote copies the passage to the clipboard** instead of inserting it into the draft.
-- In `context` mode the attached annotations are not part of the chat transcript; the composer receipt, the delivery log and the annotation timeline are the record.
-- Client code does not hot-reload: interface changes take effect after restarting DSH.
+- Inline annotations cover Markdown and plain text; PDF and Word keep the built-in preview.
+- Highlights exist only in the plugin's annotated view, not in the built-in preview.
+- The document pane cannot reach the composer's editor API, so Quote copies to the clipboard instead of inserting into the draft.
+- In `context` mode annotations are not part of the chat transcript; the receipt, the delivery log and the timeline are the record.
+- Client code does not hot-reload; interface changes need a restart.
 - Records archived before 0.1.0 carry an estimated `archivedAt`, marked `archivedAtInferred`.
 
 ## Layout
@@ -74,27 +71,13 @@ index.js              host: storage, HTTP routes, agent tool, delivery hooks
 client.js             React UI: annotated view, popover, docked panel, list, composer dock
 cordis.patch.yml      plugin row and defaults
 locale/               plugin page strings
-docs/DETAIL.md        behaviour and limits in detail
+docs/DETAIL.md        behaviour and limits
 docs/CONFIG.md        every configuration key
 docs/AI-DEPLOY.md     unattended install guide for an agent
-tools/parse-smoke.mjs regression check for the Markdown parser and theme tokens
-tools/backfill-archived-at.mjs one-off migration for old archived records
+tools/parse-smoke.mjs parser and theme-token regression check
+tools/backfill-archived-at.mjs one-off migration for old records
 ```
 
 ## License
 
 MIT, see [LICENSE](LICENSE).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
