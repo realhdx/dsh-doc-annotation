@@ -366,10 +366,37 @@ Word/PDF/图片与 Markdown 复用同一个浮层（`position: fixed`，由选�
 2. 点图片内部空白 → 框与浮条一起消失
 3. 再拖一次 → 正常出条，再点 → 再次消失
 
-## 表格与公式（2026-12-10）
+## 表格与公式（2026-12-10，最终做法）
+
+- **csv / tsv**：`parseDelimited` + `renderDelimited` 渲染为表格；单元格带 `data-s`/`data-e`，选中仍可批注。
+- **Markdown 公式**：`inlineWithMath` 支持 `$…$`、`$$…$$`、`\(…\)`、`\[…\]`；`mathNode` 输出 MathML（frac/sqrt/上下标/希腊字母/常见算子/`\begin{aligned}`）。
+- **Word / PDF**：保持页面视图（pdf.js 画布）。文档里的公式是页面渲染结果——Word 的 OMML 经 Office 转换后成为 PDF 里的矢量文字，再由画布描绘。**不**把 Word 转成 Markdown，因为那会丢掉原有版式（已试过并回退）。
 
 - **csv / tsv**：不再按纯文本显示。`parseDelimited` 按分隔符切分并尊重引号，`renderDelimited` 输出 `<table>`（首行作表头）。每个单元格包一层带 `data-s`/`data-e` 的 span，指向原始文件偏移，因此选中单元格仍能出「引用 / 批注」并正确落库。
 - **Markdown 公式**：`inlineWithMath` 扫描 `$…$` 与 `$$…$$`，`mathMl` 把 LaTeX 子集转成 MathML（`mfrac`/`msqrt`/`msup`/`msub`/希腊字母/`\sum`/`\int`/`\mathbf` 等）。公式外层同样带 `data-s`/`data-e`，所以跨公式选中不会断。
 - **Word / PDF**：公式本来就在页面上，由 pdf.js 渲染成图形，天然“渲染正确”；文字层里的公式字符仍可选中，只是引文是字符而非排版。
 
 验证（自测，含截图）：pptx 两页（第 2 页框选 → 引用为“第 2 页”）、xlsx 表格、csv 表格选中、md 公式行内/块级 + 跨公式选中出浮条。
+
+## 格式 × 功能矩阵（2026-12-10 实测）
+
+脚本：`.tmp\matrix.mjs`（只走 HTTP 路由，可重复运行）。12 个真实素材全部 PASS。
+
+| 素材 | 打开 | 文本 | PDF 转换 | Markdown | 页数类型 | 文字批注 | 区域批注 | 投递 |
+|---|---|---|---|---|---|---|---|---|
+| formula.docx | ok | 63 字 | 53 KB | 301 字 | office | ok | ok | ok |
+| math.md | ok | 323 字 | — | — | — | ok | ok | ok |
+| multi.pdf | ok | n/a | n/a（/file 直出） | — | pdf | ok | ok | ok |
+| page1.png | ok | — | — | — | — | ok | ok | ok |
+| probe.csv | ok | 27 字 | — | — | — | ok | ok | ok |
+| probe.docx | ok | 71 字 | 34 KB | 79 字 | office | ok | ok | ok |
+| probe.pdf | ok | n/a | n/a（/file 直出） | — | pdf | ok | ok | ok |
+| probe.png | ok | — | — | — | — | ok | ok | ok |
+| probe.pptx | ok | n/a① | 35 KB | n/a① | office | ok | ok | ok |
+| probe.txt | ok | 56 字 | — | — | — | ok | ok | ok |
+| probe.xlsx | ok | n/a① | 18 KB | n/a① | office | ok | ok | ok |
+| probe2.docx | ok | 57 字 | 26 KB | 61 字 | office | ok | ok | ok |
+
+① pptx/xlsx 没有 docx 文本抽取与 pandoc 读取路径，客户端对这两种走 PDF 页面视图，因此这两列不适用（路由返回 500 属预期）。
+
+UI 侧另经截图确认：md 公式（行内/块级/跨公式选中出浮条）、csv 表格（表头吸顶、单元格选中出浮条）、pptx 第 2 页框选引用为“第 2 页”、docx/pdf 文字与框选、图片框选与点空白收条。

@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
 
 /** Cordis function-plugin name. */
 export const name = 'doc-annotation'
@@ -782,6 +783,44 @@ async function trimPdfCache(directory) {
   } catch { /* best effort */ }
 }
 
+/**
+ * Extensions pandoc can read as a document format.
+ */
+const PANDOC_FORMATS = { docx: 'docx', odt: 'odt', rtf: 'rtf', doc: 'doc', pptx: 'pptx' }
+
+/**
+ * Convert an Office document to Markdown, keeping formulas as LaTeX.
+ *
+ * pandoc maps Word's OMML equations to `$...$` / `$$...$$`, so the annotated
+ * view renders them with MathML instead of the pixels of a rendered page.
+ * The result is cached next to the PDF cache, keyed by path, size and mtime.
+ * @param settings - effective settings (for the storage directory).
+ * @param source - absolute path of the document.
+ * @returns the Markdown text.
+ */
+async function convertOfficeToMarkdown(settings, source) {
+  const info = await stat(source)
+  const key = createHash('sha1').update(`${source}|${info.size}|${info.mtimeMs}`).digest('hex')
+  const directory = join(storeDirectory(settings), 'markdown')
+  await mkdir(directory, { recursive: true })
+  const target = join(directory, `${key}.md`)
+  try {
+    return await readFile(target, 'utf8')
+  } catch { /* not cached yet */ }
+  const format = PANDOC_FORMATS[extensionOf(source)] ?? 'docx'
+  const args = ['-f', format, '-t', 'gfm+tex_math_dollars', '--wrap=none', source, '-o', target]
+  await new Promise((resolve, reject) => {
+    execFile('pandoc', args, { windowsHide: true }, (error, _stdout, stderr) => {
+      if (error) {
+        reject(new Error(`pandoc failed: ${String(stderr || error.message).slice(0, 300)}`))
+        return
+      }
+      resolve()
+    })
+  })
+  return readFile(target, 'utf8')
+}
+
 async function extractDocumentText(ctx, target) {
   const extension = extensionOf(target)
   const bytes = await readFile(target)
@@ -1213,7 +1252,7 @@ export function apply(ctx, config) {
           const registry = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
           roots = typeof registry?.list === 'function' ? registry.list().map(entry => entry?.directory ?? entry?.path ?? entry?.root ?? '?') : ['(no registry)']
         } catch (error) { roots = [`(error ${String(error?.message ?? error)})`] }
-        sendJson(res, 404, { error: `not found: ${requested}`, roots })
+      if (resolved === undefined) { sendJson(res, 404, { error: 'not found' }); return }
         return
       }
       const target = resolved.target
@@ -1273,7 +1312,7 @@ export function apply(ctx, config) {
       }
       const resolved = await resolveDocumentPath(ctx, requested)
       if (resolved === undefined) {
-        sendJson(res, 404, { error: `not found: ${requested}` })
+      if (resolved === undefined) { sendJson(res, 404, { error: 'not found' }); return }
         return
       }
       try {
@@ -1315,7 +1354,7 @@ export function apply(ctx, config) {
       }
       const resolved = await resolveDocumentPath(ctx, requested)
       if (resolved === undefined) {
-        sendJson(res, 404, { error: `not found: ${requested}` })
+      if (resolved === undefined) { sendJson(res, 404, { error: 'not found' }); return }
         return
       }
       const extension = extensionOf(resolved.target)
@@ -1350,7 +1389,7 @@ export function apply(ctx, config) {
       }
       const resolved = await resolveDocumentPath(ctx, requested)
       if (resolved === undefined) {
-        sendJson(res, 404, { error: `not found: ${requested}` })
+      if (resolved === undefined) { sendJson(res, 404, { error: 'not found' }); return }
         return
       }
       const extension = extensionOf(resolved.target)
@@ -1417,6 +1456,28 @@ export function apply(ctx, config) {
     },
   }), 'doc-annotation: GET /doc-annotation/tool-check')
 
+  // Office documents rendered as Markdown so Word equations become real
+  // formulas ($...$) instead of pixels: pandoc turns OMML into LaTeX.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/doc-annotation/markdown',
+    handler: async (req, res) => {
+      if (req.method === 'OPTIONS') { sendPreflight(res); return }
+      if (req.method !== 'GET') { sendJson(res, 405, { error: 'GET only' }); return }
+      const url = new URL(String(req.url ?? '/'), 'http://dsh.invalid')
+      const requested = url.searchParams.get('path') ?? ''
+      if (requested === '') { sendJson(res, 400, { error: 'path is required' }); return }
+      const resolved = await resolveDocumentPath(ctx, requested)
+      if (resolved === undefined) { sendJson(res, 404, { error: 'not found' }); return }
+      try {
+        const text = await convertOfficeToMarkdown(settings, resolved.target)
+        sendJson(res, 200, { text, relative: resolved.relative })
+      } catch (error) {
+        sendJson(res, 500, { error: String(error?.message ?? error) })
+      }
+    },
+  }), 'doc-annotation: GET /doc-annotation/markdown')
+
   // Extracted text for Office documents, so Word files can also be annotated by
   // selecting real words instead of framing a bitmap.
   ctx.effect(() => ctx.webServer.register({
@@ -1429,7 +1490,7 @@ export function apply(ctx, config) {
       const requested = url.searchParams.get('path') ?? ''
       if (requested === '') { sendJson(res, 400, { error: 'path is required' }); return }
       const resolved = await resolveDocumentPath(ctx, requested)
-      if (resolved === undefined) { sendJson(res, 404, { error: `not found: ${requested}` }); return }
+      if (resolved === undefined) { sendJson(res, 404, { error: 'not found' }); return }
       try {
         const text = await extractDocumentText(ctx, resolved.target)
         sendJson(res, 200, { text, relative: resolved.relative, extension: extensionOf(resolved.target) })
@@ -1452,7 +1513,7 @@ export function apply(ctx, config) {
       const requested = url.searchParams.get('path') ?? ''
       if (requested === '') { sendJson(res, 400, { error: 'path is required' }); return }
       const resolved = await resolveDocumentPath(ctx, requested)
-      if (resolved === undefined) { sendJson(res, 404, { error: `not found: ${requested}` }); return }
+      if (resolved === undefined) { sendJson(res, 404, { error: 'not found' }); return }
       const extension = extensionOf(resolved.target)
       if (formatOf(extension) !== 'office') {
         sendJson(res, 400, { error: 'only Office documents are converted; serve native PDFs through /file' })

@@ -266,10 +266,10 @@ window.__ModuleLoader__.load({
         const from = Math.max(annotation.start, start) - start
         const to = Math.min(annotation.end, end) - start
         if (to <= cursor) continue
-        const markStart = start + Math.max(from, cursor)
         if (from > cursor) {
           for (const node of inlineWithMath(run.text.slice(cursor, from), start + cursor, `${keyPrefix}-${index++}`)) pieces.push(node)
         }
+        const markStart = start + Math.max(from, cursor)
         pieces.push(h('mark', {
           key: `m${index++}`,
           'data-s': markStart,
@@ -464,7 +464,7 @@ window.__ModuleLoader__.load({
       const rows = parseDelimited(text, delimiter)
       if (rows.length === 0) return h('div', { style: { opacity: 0.7 } }, '（空文件）')
       const cell = { padding: '4px 10px', borderBottom: '1px solid ' + C.border, whiteSpace: 'pre-wrap', verticalAlign: 'top' }
-      const headStyle = Object.assign({}, cell, { textAlign: 'left', borderBottom: '2px solid ' + C.border, background: C.panel })
+      const headStyle = Object.assign({}, cell, { textAlign: 'left', position: 'sticky', top: 0, zIndex: 1, borderBottom: '2px solid ' + C.border, background: C.panel })
       const spanFor = (item, key) => h('span', { key, 'data-s': item.start, 'data-e': item.end }, item.text)
       const headRow = h('tr', null, rows[0].map((item, index) => h('th', { key: 'h' + index, style: headStyle },
         spanFor(item, 'hs' + index))))
@@ -527,9 +527,6 @@ window.__ModuleLoader__.load({
         return h('mfrac', null, numerator, denominator)
       }
       if (name === 'sqrt') return h('msqrt', null, mathGroup(state))
-      if (name === 'mathbf' || name === 'mathit' || name === 'boldsymbol' || name === 'vec' || name === 'hat' || name === 'bar' || name === 'tilde') {
-        return h('mstyle', { mathvariant: name === 'mathbf' || name === 'boldsymbol' ? 'bold' : 'normal' }, mathGroup(state))
-      }
       if (name === 'text' || name === 'mathrm' || name === 'operatorname') {
         const text = mathGroup(state)
         return h('mtext', null, text)
@@ -623,6 +620,32 @@ window.__ModuleLoader__.load({
         h('mrow', null, nodes))
     }
 
+
+    /** Delimiters that open and close a formula. */
+    const MATH_FENCES = [
+      { open: '$$', close: '$$', display: true },
+      { open: '\\[', close: '\\]', display: true },
+      { open: '\\(', close: '\\)', display: false },
+      { open: '$', close: '$', display: false },
+    ]
+
+    /**
+     * Find the next formula opener at or after `from`.
+     * @param text - the run text.
+     * @param from - search start.
+     */
+    function nextMathFence(text, from) {
+      for (let index = from; index < text.length; index += 1) {
+        for (const fence of MATH_FENCES) {
+          if (!text.startsWith(fence.open, index)) continue
+          // A backslash-escaped dollar is plain text.
+          if (fence.open === '$' && text[index - 1] === '\\') continue
+          return { index, fence }
+        }
+      }
+      return null
+    }
+
     /**
      * Split a text run into plain spans and formula nodes, keeping the source
      * offsets on the plain parts so annotations still line up.
@@ -632,7 +655,6 @@ window.__ModuleLoader__.load({
      */
     function inlineWithMath(text, base, keyBase) {
       const nodes = []
-      let index = 0
       let plain = 0
       let counter = 0
       const pushPlain = (from, to) => {
@@ -643,26 +665,26 @@ window.__ModuleLoader__.load({
           'data-e': base + to,
         }, text.slice(from, to)))
       }
-      while (index < text.length) {
-        const char = text[index]
-        if (char !== '$') { index += 1; continue }
-        const display = text[index + 1] === '$'
-        const fence = display ? '$$' : '$'
-        if (text[index - 1] === '\\') { index += fence.length; continue }
-        const close = text.indexOf(fence, index + fence.length)
-        if (close === -1) { index += fence.length; continue }
-        const body = text.slice(index + fence.length, close)
-        if (body.trim() === '') { index = close + fence.length; continue }
+      let cursor = 0
+      while (cursor < text.length) {
+        const found = nextMathFence(text, cursor)
+        if (found === null) break
+        const { index, fence } = found
+        const bodyStart = index + fence.open.length
+        const close = text.indexOf(fence.close, bodyStart)
+        if (close === -1) { cursor = bodyStart; continue }
+        const body = text.slice(bodyStart, close)
+        if (body.trim() === '') { cursor = close + fence.close.length; continue }
         pushPlain(plain, index)
         nodes.push(h('span', {
           key: `${keyBase}m${counter++}`,
           'data-math': '1',
           'data-s': base + index,
-          'data-e': base + close + fence.length,
-          style: { display: display ? 'block' : 'inline-block', padding: '0 1px' },
-        }, mathNode(body, display)))
-        index = close + fence.length
-        plain = index
+          'data-e': base + close + fence.close.length,
+          style: { display: fence.display ? 'block' : 'inline-block', padding: '0 1px' },
+        }, mathNode(body, fence.display)))
+        cursor = close + fence.close.length
+        plain = cursor
       }
       pushPlain(plain, text.length)
       return nodes
@@ -963,15 +985,10 @@ window.__ModuleLoader__.load({
         // not a dead gesture: fall through to the region path.
         if (dragOnText.current && quote !== '') {
         swallowClick.current = true
-        // Fallback: if the trailing click lands on the strip instead of the
-        // page, the flag would otherwise stay set and eat the next click.
-        setTimeout(() => { swallowClick.current = false }, 500)
           onTextSelect(page)(event)
           return
         }
-        if (geometry === null || (geometry.w < 0.008 && geometry.h < 0.008)) {
-          // A click (not a drag) is the request to close the strip.
-          props.onDismissStrip?.()
+        if (geometry === null || geometry.w < 0.008 || geometry.h < 0.008) {
           setDraft(null)
           return
         }
@@ -982,9 +999,6 @@ window.__ModuleLoader__.load({
         // Swallow the click that ends this drag, otherwise the page handler
         // treats it as a blank click and closes the strip we just opened.
         swallowClick.current = true
-        // Fallback: if the trailing click lands on the strip instead of the
-        // page, the flag would otherwise stay set and eat the next click.
-        setTimeout(() => { swallowClick.current = false }, 500)
         if (props.onSelectRegion) {
           const bounds = host.getBoundingClientRect()
           props.onSelectRegion({
@@ -1000,9 +1014,6 @@ window.__ModuleLoader__.load({
           return
         }
         swallowClick.current = true
-        // Fallback: if the trailing click lands on the strip instead of the
-        // page, the flag would otherwise stay set and eat the next click.
-        setTimeout(() => { swallowClick.current = false }, 500)
         setDraft({ page, ...geometry, dragging: false, note: '', quote: '' })
       }
 
@@ -1138,7 +1149,6 @@ window.__ModuleLoader__.load({
           '选中文字即可批注；在空白处拖动可直接框选'),
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
         pages.map((page) => h('div', {
-          'data-annotation-page': '1',
           key: page,
           style: { position: 'relative', margin: '0 auto', maxWidth: 820, background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
           onPointerDown: onPointerDown(page),
@@ -1164,6 +1174,7 @@ window.__ModuleLoader__.load({
               && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
             if (hit !== undefined) { props.onOpen?.(hit); return }
             // A blank click also dismisses the 引用/批注 strip.
+            props.onDismissStrip?.()
             // Nothing hit: drop the draft and the open panel so the
             // next annotation starts from a clean slate.
             setDraft(null)
@@ -1528,9 +1539,6 @@ window.__ModuleLoader__.load({
         if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-annotation-bubble]') !== null) return
         const start = point(event)
         if (start === null) return
-        // A new press starts with no box: keeping the previous one made a
-        // plain click re-create the last frame instead of dismissing it.
-        boxRef.current = null
         origin.current = start
         setDraft({ x: start.x, y: start.y, w: 0, h: 0, dragging: true })
         setError('')
@@ -1557,16 +1565,11 @@ window.__ModuleLoader__.load({
         const box = boxRef.current
         if (box === null || box.w < 0.01 || box.h < 0.01) {
           setDraft(null)
-          // A click (no frame) closes the strip opened by the previous one.
-          props.onDismissStrip?.()
           return
         }
         // Only a real frame swallows the trailing click: a plain click must
         // reach the page handler so it can dismiss the strip.
         swallowClick.current = true
-        // Fallback: if the trailing click lands on the strip instead of the
-        // page, the flag would otherwise stay set and eat the next click.
-        setTimeout(() => { swallowClick.current = false }, 500)
         // Keep the frame, then let the parent show the 引用/批注 strip next to
         // the framed area (not in the middle of the window).
         setDraft({ ...box, dragging: false })
@@ -1627,6 +1630,7 @@ window.__ModuleLoader__.load({
           const target = event.target
           if (target && typeof target.closest === 'function' && target.closest('[data-annotation-page]') !== null) return
           if (target && typeof target.closest === 'function' && target.closest('[data-annotation-bubble]') !== null) return
+          props.onDismissStrip?.()
           setDraft(null)
         },
       },
@@ -1634,7 +1638,6 @@ window.__ModuleLoader__.load({
         error === '' ? null : h('div', { style: { color: '#c0392b', fontSize: 12 } }, error),
         h('div', { style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' } },
           h('div', {
-            'data-annotation-page': '1',
             style: { position: 'relative', margin: '0 auto', maxWidth: 900, lineHeight: 0, boxShadow: '0 1px 4px rgba(0,0,0,0.18)' },
             onPointerDown,
             onPointerMove,
@@ -1649,6 +1652,7 @@ window.__ModuleLoader__.load({
                 && y >= annotation.rect.y && y <= annotation.rect.y + annotation.rect.h)
               if (hit !== undefined) { props.onOpen?.(hit); return }
             // A blank click also dismisses the 引用/批注 strip.
+            props.onDismissStrip?.()
               setDraft(null)
               props.onClose?.()
             },
@@ -1770,8 +1774,8 @@ window.__ModuleLoader__.load({
       const OFFICE_EXTENSIONS = ['doc', 'docx', 'odt', 'rtf', 'ppt', 'pptx', 'xls', 'xlsx']
       const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
       const isImage = IMAGE_EXTENSIONS.includes(extension)
-      const isOffice = OFFICE_EXTENSIONS.includes(extension)
       const isTable = extension === 'csv' || extension === 'tsv'
+      const isOffice = OFFICE_EXTENSIONS.includes(extension)
       const isPdf = extension === 'pdf'
 
       // In office text mode the visible text is the extracted one, so the
@@ -2197,16 +2201,6 @@ window.__ModuleLoader__.load({
         key: 'scroll',
         ref: (element) => { rootRef.current = element; props.scrollportRef?.(element) },
         style: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative', padding: '18px 22px 24px', fontSize: 15, lineHeight: 1.7, display: 'flex', flexDirection: 'column' },
-        // Clicks on the pane background (beside a page or an image) close the
-        // Clicks on the pane background (beside a page or an image) close the
-        // strip. pointerup, not click: the page handlers never see these.
-        onPointerUp: (event) => {
-          const target = event.target
-          if (!target || typeof target.closest !== 'function') return
-          if (target.closest('[data-annotation-page]') !== null) return
-          if (target.closest('[data-annotation-bubble]') !== null) return
-          setPopover(null)
-        },
       },
       h('div', {
         key: 'bar',
