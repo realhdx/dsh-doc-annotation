@@ -2895,10 +2895,14 @@ window.__ModuleLoader__.load({
         // DSH writes the active UI language to <html lang>, so watching that
         // attribute keeps our copy in step with language switches without a
         // reload: every label resolves the language when it renders.
+        // The sidebar tab title is captured by the host when the tab type is
+        // registered, so a language switch must re-register the types too.
+        let refreshTabTitles = () => {}
         ctx.effect(() => {
           if (typeof MutationObserver !== 'function' || !document?.documentElement) return undefined
           const observer = new MutationObserver(() => {
             try { emit('*') } catch { /* store not ready yet */ }
+            try { refreshTabTitles() } catch { /* tabs not registered yet */ }
           })
           observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
           return () => observer.disconnect()
@@ -2921,12 +2925,34 @@ window.__ModuleLoader__.load({
           showDocument(`dsh-resource://file/session/${session}/${encodeURI(props.absolutePath.replace(/\\/g, '/'))}`)
         }))), 'doc-annotation: preview header action')
 
-        ctx.effect(() => ctx.sidebarRightTabs.register({
-          id: ANNOTATED_ID,
-          kind: 'annotated',
-          title: () => T.annotatedView,
-          guide: [{ id: 'annotated', title: () => T.annotatedView }],
-        }), 'doc-annotation: annotated tab type')
+        // One registration function for both tab types: re-registering after a
+        // language switch makes the host re-read the (otherwise cached) titles.
+        let tabDisposers = []
+        const registerTabTypes = () => {
+          for (const dispose of tabDisposers) { try { dispose() } catch { /* already gone */ } }
+          tabDisposers = [
+            ctx.sidebarRightTabs.register({
+              id: ANNOTATED_ID,
+              kind: 'annotated',
+              title: () => T.annotatedView,
+              guide: [{ id: 'annotated', title: () => T.annotatedView }],
+            }),
+            ctx.sidebarRightTabs.register({
+              id: TAB_ID,
+              kind: 'annotations',
+              title: () => T.tab,
+              guide: [{ id: 'annotations', title: () => T.tab }],
+            }),
+          ]
+        }
+        ctx.effect(() => {
+          registerTabTypes()
+          refreshTabTitles = registerTabTypes
+          return () => {
+            for (const dispose of tabDisposers) { try { dispose() } catch { /* already gone */ } }
+            tabDisposers = []
+          }
+        }, 'doc-annotation: tab types')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab',
@@ -2941,12 +2967,7 @@ window.__ModuleLoader__.load({
           onOpenAnnotations: () => { try { ctx.sidebarRight.openTab('annotations') } catch { /* no sidebar yet */ } },
         })))), 'doc-annotation: annotated tab body')
 
-        ctx.effect(() => ctx.sidebarRightTabs.register({
-          id: TAB_ID,
-          kind: 'annotations',
-          title: () => T.tab,
-          guide: [{ id: 'annotations', title: () => T.tab }],
-        }), 'doc-annotation: annotations tab type')
+
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab',
