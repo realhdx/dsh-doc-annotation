@@ -1,5 +1,6 @@
 ## 0.2.0 (in progress)
 
+- 修复一条批注出现两个引用：dock 与保存路径都会插入；现在只由保存插入一次，服务端对相同草稿返回已有记录。
 - 修复“批注不进会话 / dock 整行消失”：一个会抛错的诊断 effect 让整个 dock 挂载失败；同时插入逻辑改为“每条新批注各插一次”（原先只处理第一批）。
 - 修复重复引用：`insertQuote` 只能追加、无法删除；移除会重复插入的“自愈”逻辑，插入记录持久化，同一批注只插一次。
 - 「批注视图」入口在有待发批注时不再被 dock 挤掉；hidden 只影响开关行。
@@ -66,6 +67,7 @@ First public release.
 - The composer editor API is not reachable from a document pane, so Quote copies to the clipboard instead of inserting a quote block.
 - In `context` mode the attached comments are not part of the chat transcript; the receipt, the delivery log and the annotation timeline are the record.
 - Annotations are stored per machine, inside the profile; they are not synchronised between devices.
+
 
 
 

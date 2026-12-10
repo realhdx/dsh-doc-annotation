@@ -448,6 +448,18 @@ async function saveAnnotation(settings, path, input) {
   const normalized = normalizeAnnotation(input, existingIndex >= 0 ? list[existingIndex] : undefined, limit)
   if ('error' in normalized) return normalized
   const annotation = normalized.value
+  // Saving the same draft twice (a button and its keyboard handler can both
+  // fire) must not create a second annotation: the duplicate quote block the
+  // client then inserts cannot be told apart or removed.
+  if (existingIndex < 0) {
+    const twin = list.find(item => item.status === 'draft'
+      && item.kind === annotation.kind
+      && (item.start ?? 0) === (annotation.start ?? 0)
+      && (item.end ?? 0) === (annotation.end ?? 0)
+      && String(item.quote ?? '') === String(annotation.quote ?? '')
+      && String(item.note ?? '') === String(annotation.note ?? ''))
+    if (twin !== undefined) return { annotation: twin, existing: true }
+  }
   if (existingIndex >= 0) list[existingIndex] = annotation
   else list.push(annotation)
   store.files[path] = { path, updatedAt: new Date().toISOString(), annotations: list }

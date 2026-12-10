@@ -1739,6 +1739,10 @@ window.__ModuleLoader__.load({
     }
 
     function AnnotatedViewInner(props) {
+      // A save must insert its block exactly once: the panel can dispatch the
+      // same save twice (button plus keyboard), and two identical quotes are
+      // impossible to tell apart afterwards.
+      const lastSaved = useRef('')
       const [loaded, setLoaded] = useState({ status: 'idle', text: '', error: '' })
       const content = props.content
       const address = props.resourceAddress
@@ -1920,6 +1924,9 @@ window.__ModuleLoader__.load({
 
       const saveComment = useCallback(async (draft) => {
         if (!draft) return
+        const saveKey = String(draft.start) + ':' + String(draft.end) + ':' + String(draft.note ?? '')
+        if (lastSaved.current === saveKey) return
+        lastSaved.current = saveKey
         const line = source.slice(0, draft.start).split('\n').length
         const result = await post('/doc-annotation/save', {
           path,
@@ -1940,7 +1947,12 @@ window.__ModuleLoader__.load({
         const block = commentBlock(result.annotation)
         // The composer's editor actions are not reachable from this seat; the
         // dock's send button submits the collected comments instead.
-        if (actions()) actions().insertQuote(block)
+        // Two view instances can share one annotation: the persistent insert
+        // record is the only guard they both see, so claim the id first.
+        if (!result.existing && !insertedBlocks.has(result.annotation.id)) {
+          insertedBlocks.add(result.annotation.id)
+          if (actions()) actions().insertQuote(block)
+        }
         setPanel(null)
         await refresh()
         window.getSelection()?.removeAllRanges()
@@ -2460,6 +2472,7 @@ window.__ModuleLoader__.load({
      * composer keeps its text across restarts: an in-memory guard would insert
      * the same block again after every reload.
      */
+    const insertedMemory = new Set()
     const insertedBlocks = {
       key() { return 'doc-annotation-inserted' },
       read() {
@@ -2469,8 +2482,9 @@ window.__ModuleLoader__.load({
           return Array.isArray(list) ? list : []
         } catch { return [] }
       },
-      has(id) { return this.read().includes(id) },
+      has(id) { return insertedMemory.has(id) || this.read().includes(id) },
       add(id) {
+        insertedMemory.add(id)
         try {
           const list = this.read()
           if (list.includes(id)) return
@@ -2479,6 +2493,7 @@ window.__ModuleLoader__.load({
         } catch { /* storage full or denied */ }
       },
       remove(id) {
+        insertedMemory.delete(id)
         try {
           const list = this.read().filter(entry => entry !== id)
           window.localStorage.setItem(this.key(), JSON.stringify(list))
@@ -2563,27 +2578,6 @@ window.__ModuleLoader__.load({
       // One row, always rendered. The pending extras are chosen by a boolean
       // instead of an early return: an early return is what made the whole dock
       // disappear whenever annotations were queued.
-        // Insert any pending block that is not in the composer yet. The guard is
-        // persisted, so this runs once per annotation even across restarts; new
-        // annotations are picked up because the id is simply not in it yet.
-        useEffect(() => {
-          if (pending.length === 0) return
-          setChosen((current) => {
-            const next = new Set(current)
-            for (const row of pending) next.add(row.annotation.id)
-            return next
-          })
-          if (!insertOn) return
-          for (const row of pending) {
-            const id = row.annotation.id
-            if (insertedBlocks.has(id)) continue
-            const block = commentBlock(row.annotation)
-            if (draft.includes(block)) { insertedBlocks.add(id); continue }
-            insertedBlocks.add(id)
-            const actionsApi = inputActions ?? inputActionsFor(sessionId)
-            if (actionsApi) actionsApi.insertQuote(block)
-          }
-        }, [pending.length, insertOn, sessionId])
 
 
       const showPending = pending.length > 0 && !hidden
@@ -2591,29 +2585,10 @@ window.__ModuleLoader__.load({
       const receipt = delivery && typeof delivery.at === 'string'
         ? `上一条消息已附带 ${delivery.count} 条批注 · ${delivery.at.slice(11, 16)}`
         : '批注视图'
-      useEffect(() => {
-        const api = inputActions ?? inputActionsFor(sessionId)
-        if (api) report('inputActions keys: ' + Object.keys(api).join(','))
-      }, [sessionId])
 
-      const insertOne = (row) => {
-        const id = row.annotation.id
-        if (insertedBlocks.has(id)) return
-        const block = commentBlock(row.annotation)
-        // The composer survives restarts: never add a block that is already there.
-        if (draft.includes(block)) { insertedBlocks.add(id); return }
-        insertedBlocks.add(id)
-        const actionsApi = inputActions ?? inputActionsFor(sessionId)
-        if (actionsApi) actionsApi.insertQuote(block)
-      }
-      // The composer API can append a quote but not remove one. "Off" therefore
-      // only stops future insertions; a block already in the input is the
-      // user's to delete. Clearing the guard here is what kept duplicating.
-      const removeRows = (rows) => {
-        for (const row of rows) {
-          if (!draft.includes(commentBlock(row.annotation))) insertedBlocks.remove(row.annotation.id)
-        }
-      }
+      // Insertion happens once, at save time, in the annotation view
+      // (`props.onComment`). The dock must never insert: doing it here as well
+      // is what produced two identical quote blocks per annotation.
       const toggleRow = (row) => {
         const id = row.annotation.id
         const wasChosen = chosen.has(id)
@@ -2623,24 +2598,13 @@ window.__ModuleLoader__.load({
           else next.add(id)
           return next
         })
-        if (wasChosen) {
-          removeRows([row])
-          if (!chosen.size || chosen.size === 1) setInsertOn(false)
-          return
-        }
-        insertOne(row)
-        setInsertOn(true)
+        if (wasChosen) setInsertOn(false)
+        else setInsertOn(true)
       }
       const masterSwitch = () => {
         const next = !insertOn
         setInsertOn(next)
         setChosen(next ? new Set(pending.map(row => row.annotation.id)) : new Set())
-        if (next) {
-          for (const row of pending) {
-            if (chosen.has(row.annotation.id)) continue
-            insertOne(row)
-          }
-        } else removeRows(pending)
       }
       const listRows = pending.map((row) => h('label', {
         key: row.annotation.id,
