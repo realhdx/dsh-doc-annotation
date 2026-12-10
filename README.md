@@ -8,7 +8,7 @@ AI 一晚能改十稿，出稿早已不成问题，难的是精修：哪句不�
 
 dsh-doc-annotation 把这块页边搬回屏幕：在 DeepSeek Harness（DSH）右侧栏打开 Markdown，选中哪句就在哪句上批注；批注随你的下一条消息交给 agent，它回复、你复核，处理完归档，需要时召回。**意见留在原文旁边，而不是散在聊天记录里。**
 
-它是一款 DSH 插件包（host 与 client 两个模块），当前版本 `0.1.1`。**把笔放回你手里**，让工具成为工具。
+它是一款 DSH 插件包（host 与 client 两个模块），当前版本 `0.1.1`。**把笔放回你手里**，让工具真正成为你高效的助力。
 
 ## 功能概览
 
@@ -81,6 +81,7 @@ tools/backfill-archived-at.mjs 旧记录时间戳补全
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
 
 
 
